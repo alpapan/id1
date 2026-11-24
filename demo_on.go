@@ -10,7 +10,7 @@ import (
 
 // RegisterDemoRoutes registers the demo-identity mint at /auth/unauth_demo.
 // Compiled in only under the `curatoriumdemo` build tag - Curatorium's own
-// deployment, where four demo pages depend on it as production surface,
+// deployment, where the demo pages depend on it as production surface,
 // reached only through the frontend's rate-limited in-cluster proxy
 // /api/demo/unauth-token, never directly. Unconditional here: no ENV check,
 // because those pages are live in every Curatorium environment including
@@ -57,7 +57,7 @@ func mustDemoUserORCID() string {
 // and from the frontend's dev auth passthrough (DEV_AUTH_PATHS in
 // apps/frontend/src/server/http/dev-auth-proxy.ts); the browser reaches it through the
 // frontend proxy /api/demo/unauth-token, which rate-limits it.
-// This enables the demo/blast-live page to submit real BLAST jobs without ORCID login.
+// This lets the demo pages act as the demo user without an ORCID sign-in.
 func HandleDemoUser(kvStore KeyValueStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
