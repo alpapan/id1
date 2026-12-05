@@ -10,7 +10,6 @@ package id1
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -144,6 +143,37 @@ func TestBlankSigningKeyIDCountsAsUnset(t *testing.T) {
 	_, _, err := GetOrCreateSigningKey(kv)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "ID1_JWT_KEY_ID")
+}
+
+// A private key the environment supplies is the only key id1 will sign with, so
+// one it cannot use stops the start instead of leaving a server that signs nothing.
+func TestAnUnusableSuppliedSigningKeyStopsTheStart(t *testing.T) {
+	kv, _, privPEM := storedSigningKey(t)
+	cases := []struct {
+		name, privateKey, keyID, named string
+		fatal                          bool
+	}{
+		{"blank key id", privPEM, blankSetting, "ID1_JWT_KEY_ID", true},
+		{"unparsable key", "not a PEM key", "kid-1", "ID1_JWT_PRIVATE_KEY", true},
+		{"usable pair", privPEM, "kid-1", "initialized", false},
+	}
+	var names []string
+	for _, tc := range cases {
+		names = append(names, tc.name)
+	}
+	requireCaseIDs(t, names, "blank key id", "unparsable key", "usable pair")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ID1_JWT_PRIVATE_KEY", tc.privateKey)
+			t.Setenv("ID1_JWT_KEY_ID", tc.keyID)
+
+			fatal, message := InitSigningKeyAtBoot(kv)
+
+			assert.Equal(t, tc.fatal, fatal, message)
+			assert.Contains(t, message, tc.named)
+			assert.NotContains(t, message, "PRIVATE KEY-----")
+		})
+	}
 }
 
 func TestBlankPreviousDerivationKeyIsSilent(t *testing.T) {
@@ -343,21 +373,6 @@ func TestNextcloudClientSendsNothingWithoutAUsableTLSTransport(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "SSL_CA_CERTS")
 	assert.Zero(t, requests)
-}
-
-func TestBlankDomainRefusesToServeTheLECertificate(t *testing.T) {
-	setMTLSEnv(t)
-	leCert, leKey := generateTestCertWithSANs(t, t.TempDir(), "le", []string{"auth.curatorium.example"})
-	t.Setenv("SSL_LE_CERTFILE", leCert)
-	t.Setenv("SSL_LE_KEYFILE", leKey)
-	t.Setenv("CURATORIUM_DOMAIN", blankSetting)
-	cfg, err := BuildTLSConfig()
-	require.NoError(t, err)
-
-	_, err = cfg.GetCertificate(&tls.ClientHelloInfo{ServerName: "auth.curatorium.example"})
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CURATORIUM_DOMAIN")
 }
 
 func TestEnvFileFillsABlankVariableInTheTestHarness(t *testing.T) {

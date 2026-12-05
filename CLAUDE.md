@@ -21,7 +21,8 @@
 - Message caps: a KV WebSocket message larger than `KVBodyLimitBytes` closes the connection; so does a client message larger than `KVBodyLimitBytes` on `/sync` (`SetReadLimit` in `sync_proxy.go`; the backend-to-client direction is not capped).
 - Required settings with no default (blank counts as unset):
   - With both `ORCID_CLIENT_ID` and `ORCID_CLIENT_SECRET` set, id1 refuses to start unless `ORCID_ISSUER_URL`, `ORCID_REDIRECT_URL` and `FRONTEND_URL` (an absolute http or https URL) are set (`ConfiguredOrcidHandler`). Without both, `/auth/orcid*` is not registered.
-  - With `MTLS_ENABLED=true`, id1 refuses to start without `SSL_CA_CERTS` (`BuildTLSConfig`, `BuildTLSTransport`).
+  - With `MTLS_ENABLED=true`, id1 refuses to start without `SSL_CA_CERTS` (`BuildTLSConfig`, `BuildTLSTransport`), and without `CURATORIUM_DOMAIN` once the Let's Encrypt pair (`SSL_LE_CERTFILE`, `SSL_LE_KEYFILE`) loads (`BuildTLSConfig`).
+  - With `ID1_JWT_PRIVATE_KEY` set, id1 refuses to start unless it is a PEM private key and `ID1_JWT_KEY_ID` is set (`InitSigningKeyAtBoot`).
 - Request body caps (`IngressBodyLimits` and `LimitBody` in `limits.go`, wired in `main.go_`):
   - Every request: 64 KiB (`DefaultBodyLimitBytes`). Key/value route `/{key...}`: 10 MiB (`KVBodyLimitBytes`). `/nextcloud` WebDAV proxy: no cap (`BodyUncapped`).
   - A request that declares a length over its cap gets 413 before any handler runs.

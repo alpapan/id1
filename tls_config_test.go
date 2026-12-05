@@ -19,6 +19,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -285,40 +286,21 @@ func TestBuildTLSConfig_SNI_RejectsSuffixConfusion(t *testing.T) {
 	}
 }
 
-// TestBuildTLSConfig_SNI_EmptyDomainRefusesToServe pins down that an unset/empty
-// CURATORIUM_DOMAIN must NOT silently default to "curatorium.app" and must NOT
-// silently compare against a bare empty-string suffix (which would only match
-// ServerNames ending in a literal trailing dot - itself an unintended
-// match-everything-ish degradation). With an LE cert configured but no domain to
-// scope it, GetCertificate must refuse rather than guess for EVERY ServerName,
-// including one that would have matched the old hardcoded default.
-func TestBuildTLSConfig_SNI_EmptyDomainRefusesToServe(t *testing.T) {
-	dir := t.TempDir()
+// An LE cert with no CURATORIUM_DOMAIN to scope it has no default suffix, so it
+// is a configuration that stops the start.
+func TestBuildTLSConfig_SNI_BlankDomainStopsTheStart(t *testing.T) {
+	for _, value := range []string{"", blankSetting} {
+		t.Run(strconv.Quote(value), func(t *testing.T) {
+			setMTLSEnv(t)
+			leCert, leKey := generateTestCertWithSANs(t, t.TempDir(), "le", []string{"auth.curatorium.example"})
+			t.Setenv("SSL_LE_CERTFILE", leCert)
+			t.Setenv("SSL_LE_KEYFILE", leKey)
+			t.Setenv("CURATORIUM_DOMAIN", value)
 
-	cmCert, cmKey := generateTestCertWithSANs(t, dir, "cm", []string{"id1-router"})
-	leCert, leKey := generateTestCertWithSANs(t, dir, "le", []string{"auth.curatorium.app"})
+			_, err := BuildTLSConfig()
 
-	t.Setenv("MTLS_ENABLED", "true")
-	t.Setenv("SSL_CERTFILE", cmCert)
-	t.Setenv("SSL_KEYFILE", cmKey)
-	t.Setenv("SSL_CA_CERTS", cmCert)
-	t.Setenv("SSL_LE_CERTFILE", leCert)
-	t.Setenv("SSL_LE_KEYFILE", leKey)
-	t.Setenv("CURATORIUM_DOMAIN", "") // explicitly empty, same as unset from os.Getenv's view
-
-	cfg, err := BuildTLSConfig()
-	require.NoError(t, err)
-	require.NotNil(t, cfg)
-
-	// A ServerName that would have matched the old hardcoded "curatorium.app"
-	// default must now be refused, not silently served the LE cert.
-	leHello := &tls.ClientHelloInfo{ServerName: "auth.curatorium.app"}
-	_, err = cfg.GetCertificate(leHello)
-	require.Error(t, err, "an unset CURATORIUM_DOMAIN with an LE cert configured must refuse rather than guess a default suffix")
-
-	// An unrelated name must be refused too - proves this is a real refusal, not
-	// an accidental match-everything suffix that happens to also reject one name.
-	unrelatedHello := &tls.ClientHelloInfo{ServerName: "auth.evil.example"}
-	_, err = cfg.GetCertificate(unrelatedHello)
-	require.Error(t, err, "an unset CURATORIUM_DOMAIN with an LE cert configured must refuse for any ServerName")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "CURATORIUM_DOMAIN")
+		})
+	}
 }

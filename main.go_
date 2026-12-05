@@ -77,11 +77,13 @@ func main() {
 
 	// Initialize KV store and JWT signing key at startup (BEFORE ORCID handler)
 	id1KVStore := &id1.ID1KeyValueStore{}
-	if _, _, err := id1.GetOrCreateSigningKey(id1KVStore); err != nil {
-		log.Printf("Warning: Failed to initialize JWT signing key: %v", err)
-	} else {
-		fmt.Println("JWT signing key initialized")
+	// A supplied signing key id1 cannot use stops the process here, before
+	// anything listens (id1.InitSigningKeyAtBoot).
+	signingKeyFatal, signingKeyMessage := id1.InitSigningKeyAtBoot(id1KVStore)
+	if signingKeyFatal {
+		log.Fatal(signingKeyMessage)
 	}
+	log.Print(signingKeyMessage)
 
 	// Set up the Nextcloud proxy first (before the catch-all handler). It forwards to
 	// Nextcloud's id1-only port (NEXTCLOUD_PROXY_URL) and states the caller address
