@@ -60,8 +60,9 @@ func idExists(id string) bool {
 	}
 	defer root.Close()
 
-	// Singular service-identity path: {id}/pub/key (bootstrapped via the
-	// anonymous POST exemption below, read as a fallback by HandleSovereignToken).
+	// Singular service-identity path: {id}/pub/key (written by the new-id
+	// bootstrap in auth, which requires the internal secret; read as a fallback
+	// by HandleSovereignToken).
 	singularRel := id + "/pub/key"
 	if pathIsSymlinkFree(root, singularRel) {
 		if info, err := root.Stat(singularRel); err == nil && !info.IsDir() {

@@ -14,11 +14,12 @@ package id1
 //
 // Why this is a plain test and not an integration one. It reads source and
 // parses it; it neither compiles main.go_ nor starts a server, so it needs no
-// binary, no network and no build tag. That lets it run in the default
-// `go test ./...` and therefore in the pre-commit hook, which is where a new
-// route is actually added. main_integration_test.go remains the layer that
-// asserts runtime behaviour of individual routes; this one asserts the
-// inventory.
+// binary, no network and no build tag. The tests that walk this repository's
+// source are named TestWalker...: the pixi test tasks skip them, so neither the
+// default `test` task nor a pre-commit hook running it checks a new route
+// against the inventory. `pixi run test-walkers` does. main_integration_test.go
+// remains the layer that asserts runtime behaviour of individual routes; this
+// one asserts the inventory.
 //
 // The inventory is DERIVED by walking every non-test Go source file in the
 // package directory and parsing it, not read from a list of filenames: a route

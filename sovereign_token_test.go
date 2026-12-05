@@ -231,9 +231,8 @@ func TestHandleSovereignToken_GetMethodRejected(t *testing.T) {
 
 // TestHandleSovereignToken_FallbackToSingularPubKey verifies that the handler
 // falls back to {id}/pub/key (singular) when {id}/pub/keys/{deviceId} is empty.
-// This supports the machine/service identity pattern used by SLURM push-callback
-// services (BLAST, annot8r, NCBI, datasets_graph), which bootstrap their key
-// via the anonymous POST exemption at auth.go:25 at the singular path only.
+// This supports machine/service identities, whose key is written at the singular
+// path only, by the new-id bootstrap in auth, which requires the internal secret.
 func TestHandleSovereignToken_FallbackToSingularPubKey(t *testing.T) {
 	dbpath = t.TempDir()
 	kvStore := ID1KeyValueStore{}

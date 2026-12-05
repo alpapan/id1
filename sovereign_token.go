@@ -3,7 +3,7 @@
 // group: auth
 // tags: sovereign-keys, challenge-response, jwt
 // summary: Sovereign key challenge-response authentication for machine-to-machine JWT generation.
-// Validates device keys and issues RS256 tokens for service accounts (e.g. SLURM jobs).
+// Validates device keys and issues RS256 tokens for machine and service identities.
 //
 //
 
@@ -33,7 +33,7 @@ type sovereignTokenRequest struct {
 
 // maxTimestampSkew is the maximum allowed difference between the client's
 // timestamp and the server's clock. Prevents replay attacks while allowing
-// reasonable clock drift (e.g., SLURM job nodes).
+// reasonable clock drift between client and server.
 const maxTimestampSkew = 5 * time.Minute
 
 // HandleSovereignToken returns an HTTP handler that issues RS256 JWTs to
@@ -43,10 +43,10 @@ const maxTimestampSkew = 5 * time.Minute
 //  1. Client POSTs {"id": "<userId>", "timestamp": "<RFC3339>", "signature": "<base64>"}
 //  2. Server loads the registered public key. For ORCID users the key is at
 //     {id}/pub/keys/{deviceId} (multi-device, written by browser
-//     register/begin+commit). For machine/service identities (SLURM
-//     callbacks) the key is at {id}/pub/key (singular, written by the
-//     anonymous POST exemption in auth.go when the identity is new). The
-//     handler tries the multi-device path first, then the singular path.
+//     register/begin+commit). For machine/service identities the key is at
+//     {id}/pub/key (singular, written by the new-id bootstrap in auth.go,
+//     which requires the internal secret). The handler tries the multi-device
+//     path first, then the singular path.
 //  3. Server verifies RSA-SHA256 signature of "{id}:{timestamp}" using that key
 //  4. Server checks timestamp is within +/-5 minutes of server time
 //  5. Server issues RS256 JWT with sub={id} (same signJWT used by ORCID/test endpoints)
@@ -99,7 +99,7 @@ func HandleSovereignToken(kvStore KeyValueStore) http.HandlerFunc {
 		// Load the registered public key. Prefer the multi-device path
 		// ({id}/pub/keys/{deviceId}) used by ORCID browser registrations; fall
 		// back to the singular path ({id}/pub/key) used by service/machine
-		// identities bootstrapped via the anonymous POST exemption in auth.go.
+		// identities created by the internal-secret new-id bootstrap in auth.go.
 		multiDevicePath, err := KK(req.ID, "pub", "keys", req.DeviceId)
 		if err != nil {
 			err400(w, r, "invalid id or deviceId")
@@ -144,9 +144,8 @@ func HandleSovereignToken(kvStore KeyValueStore) http.HandlerFunc {
 		}
 
 		// Signature valid - refresh TTL only on the multi-device path. The
-		// singular service-identity path has no TTL by design (it's the
-		// anonymous-bootstrap path; expiring it would silently lock out SLURM
-		// services between active periods).
+		// singular service-identity path has no TTL by design: expiring it would
+		// silently lock out a service between active periods.
 		if !usedSingularFallback {
 			if existingKey, err := CmdGet(multiDevicePath).execUnauthorised(); err == nil && len(existingKey) > 0 {
 				CmdSet(multiDevicePath, map[string]string{"x-id": req.ID, "ttl": "604800"}, existingKey).execUnauthorised()
@@ -167,8 +166,8 @@ func HandleSovereignToken(kvStore KeyValueStore) http.HandlerFunc {
 		// fallback ({id}/pub/key, service identities) the deviceId is caller-chosen and
 		// only namespaces that caller's own buckets - confined to their own sub-space,
 		// never cross-tenant.
-		// amr=["sovereign"] marks a machine/service mint path (SLURM callbacks,
-		// annot8r). The backend never auto-provisions a new user row from a
+		// amr=["sovereign"] marks a key-signature mint, not an ORCID login. The
+		// backend never auto-provisions a new user row from a
 		// sovereign token - only from a real ORCID login.
 		jwtToken, err := signJWTWithAuthTime(req.ID, req.DeviceId, []string{"sovereign"}, privKey, keyID, time.Now())
 		if err != nil {
