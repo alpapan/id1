@@ -564,37 +564,31 @@ func resolveSigningPublicKey(kvStore KeyValueStore) (*rsa.PublicKey, error) {
 	return rsaPubKey, nil
 }
 
-// previousPublicKeyPEM returns the entry at pubKeyPrevPath, and the time it
-// retires (previousKeyOverlap after its rotatedAtHeader time), while that time
-// is in the future; otherwise nil and the zero time. An absent, empty or
-// unparseable entry, or one whose rotation time is missing or unreadable, means
-// there is no previous key, never an error. This is the one age check behind
-// both verification and JWKS publication.
-func previousPublicKeyPEM(kvStore KeyValueStore) ([]byte, time.Time) {
+// previousPublicKeyPEM returns the entry at pubKeyPrevPath while it is within
+// previousKeyOverlap of its rotatedAtHeader time, and nil otherwise. An absent,
+// empty or unparseable entry, or one whose rotation time is missing or
+// unreadable, means there is no previous key, never an error. This is the one
+// age check behind both verification and JWKS publication.
+func previousPublicKeyPEM(kvStore KeyValueStore) []byte {
 	prevPEM, err := kvStore.CmdGet(pubKeyPrevPath)
 	if err != nil || len(prevPEM) == 0 {
-		return nil, time.Time{}
+		return nil
 	}
 	block, _ := pem.Decode(prevPEM)
 	if block == nil {
-		return nil, time.Time{}
+		return nil
 	}
 	rotatedAt, err := time.Parse(time.RFC3339, block.Headers[rotatedAtHeader])
-	if err != nil {
-		return nil, time.Time{}
+	if err != nil || time.Since(rotatedAt) >= previousKeyOverlap {
+		return nil
 	}
-	retiresAt := rotatedAt.Add(previousKeyOverlap)
-	if !time.Now().Before(retiresAt) {
-		return nil, time.Time{}
-	}
-	return prevPEM, retiresAt
+	return prevPEM
 }
 
 // resolvePreviousSigningPublicKey returns the previous signing public key that
 // previousPublicKeyPEM allows, or nil when there is none.
 func resolvePreviousSigningPublicKey(kvStore KeyValueStore) *rsa.PublicKey {
-	prevPEM, _ := previousPublicKeyPEM(kvStore)
-	block, _ := pem.Decode(prevPEM)
+	block, _ := pem.Decode(previousPublicKeyPEM(kvStore))
 	if block == nil {
 		return nil
 	}
@@ -737,9 +731,6 @@ type JWK struct {
 	N   string `json:"n"`
 	E   string `json:"e"`
 	Alg string `json:"alg"`
-	// RetireAt is set on the previous signing key only: the Unix time, in
-	// seconds, from which every verifier of this key set refuses the key.
-	RetireAt int64 `json:"retire_at,omitempty"`
 }
 
 // JWKS represents a JSON Web Key Set (RFC 7517).
@@ -802,11 +793,10 @@ func getJWKS(kvStore KeyValueStore) ([]byte, error) {
 	}
 
 	// Previous public key (for rotation overlap) always comes from KV.
-	if prevPubPEM, retiresAt := previousPublicKeyPEM(kvStore); prevPubPEM != nil {
+	if prevPubPEM := previousPublicKeyPEM(kvStore); prevPubPEM != nil {
 		if jwk, err := pemToJWK(prevPubPEM); err == nil {
 			jwk.Use = "sig"
 			jwk.Alg = "RS256"
-			jwk.RetireAt = retiresAt.Unix()
 			jwks.Keys = append(jwks.Keys, *jwk)
 		}
 	}

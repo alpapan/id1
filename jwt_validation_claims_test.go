@@ -157,21 +157,6 @@ func TestPreviousKeyIsTrustedOnlyDuringTheRotationOverlap(t *testing.T) {
 				published = published || key.Kid == oldKid
 			}
 			require.Equal(t, c.trusted, published, "JWKS publication of the previous key")
-
-			var members struct {
-				Keys []map[string]any `json:"keys"`
-			}
-			require.NoError(t, json.Unmarshal(raw, &members))
-			for _, key := range members.Keys {
-				if key["kid"] != oldKid {
-					require.NotContains(t, key, "retire_at", "only the previous key retires")
-					continue
-				}
-				rotatedAt, err := time.Parse(time.RFC3339, c.headers["Rotated-At"])
-				require.NoError(t, err)
-				require.EqualValues(t, rotatedAt.Add(time.Hour).Unix(), key["retire_at"],
-					"verifiers learn when the previous key retires")
-			}
 		})
 	}
 }
