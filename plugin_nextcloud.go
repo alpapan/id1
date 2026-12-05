@@ -693,8 +693,16 @@ func (c *NextcloudClient) clearRejectionStreak(orcid string) {
 	c.rejectionStreaksMu.Unlock()
 }
 
-// UserExists asks Nextcloud, as the provisioning account, whether an account
-// named orcid exists. It reads GET /ocs/v2.php/cloud/users/{orcid} and decides
+// UserExists reports whether an account named orcid exists. It is lookupUser
+// without the enabled state.
+func (c *NextcloudClient) UserExists(ctx context.Context, orcid string) (bool, error) {
+	exists, _, err := c.lookupUser(ctx, orcid)
+	return exists, err
+}
+
+// lookupUser asks Nextcloud, as the provisioning account, whether an account
+// named orcid exists and whether it is enabled. enabled is false only when the
+// answer carries "enabled": false for an existing account. It reads GET /ocs/v2.php/cloud/users/{orcid} and decides
 // on the OCS statuscode in the body, never the HTTP status alone, because
 // Nextcloud serves both a missing user (OCS 404) and a provisioning account
 // without rights over the user (OCS 998) as HTTP 404. Only OCS 404 means the
@@ -717,9 +725,9 @@ func (c *NextcloudClient) clearRejectionStreak(orcid string) {
 // a new hold (refused, nothing sent), an ended refusal (accepted, proceed), or
 // neither (inconclusive, it presents next). A refused credential is therefore
 // presented once per expiry, not once per simultaneous call.
-func (c *NextcloudClient) UserExists(ctx context.Context, orcid string) (bool, error) {
+func (c *NextcloudClient) lookupUser(ctx context.Context, orcid string) (exists, enabled bool, err error) {
 	if c.readCredentialRefusalHeld() {
-		return false, ErrNcReadCredentialRefused
+		return false, false, ErrNcReadCredentialRefused
 	}
 	// refusedAt is the refusal this call is probing; zero when none is pending.
 	refusedAt := c.readCredentialRefusedAt.Load()
@@ -728,7 +736,7 @@ func (c *NextcloudClient) UserExists(ctx context.Context, orcid string) (bool, e
 		switch {
 		case c.readCredentialRefusalHeld():
 			c.readCredentialProbeMu.Unlock()
-			return false, ErrNcReadCredentialRefused
+			return false, false, ErrNcReadCredentialRefused
 		case c.readCredentialRefusedAt.Load() == 0:
 			// A call ahead of this one saw the credential accepted.
 			c.readCredentialProbeMu.Unlock()
@@ -741,7 +749,7 @@ func (c *NextcloudClient) UserExists(ctx context.Context, orcid string) (bool, e
 	endpoint := c.URL + "/ocs/v2.php/cloud/users/" + url.PathEscape(orcid) + "?format=json"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return false, fmt.Errorf("build request: %w", err)
+		return false, false, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("OCS-APIREQUEST", "true")
 	req.SetBasicAuth(c.Username, c.readAuthPassword())
@@ -749,7 +757,7 @@ func (c *NextcloudClient) UserExists(ctx context.Context, orcid string) (bool, e
 	client := c.httpClient()
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("request: %w", err)
+		return false, false, fmt.Errorf("request: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -757,30 +765,32 @@ func (c *NextcloudClient) UserExists(ctx context.Context, orcid string) (bool, e
 		// Throttling, not an answer about the account. The body is not an OCS
 		// document, so decoding it would hide the one fact the operator needs.
 		log.Printf("nc-exists: nextcloud rate-limited for %s (HTTP 429) - %s", orcid, ncThrottleRecovery)
-		return false, ErrNextcloudRateLimited
+		return false, false, ErrNextcloudRateLimited
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		c.noteReadCredentialRefused()
-		return false, ErrNcReadCredentialRefused
+		return false, false, ErrNcReadCredentialRefused
 	}
 
 	var ocsResult OCSResponse
 	if err := json.NewDecoder(resp.Body).Decode(&ocsResult); err != nil {
-		return false, fmt.Errorf("decode OCS response: %w", err)
+		return false, false, fmt.Errorf("decode OCS response: %w", err)
 	}
 	switch ocsResult.OCS.Meta.Statuscode {
 	case 100, 200:
 		c.readCredentialRefusedAt.CompareAndSwap(refusedAt, 0)
-		return true, nil
+		data, _ := ocsResult.OCS.Data.(map[string]interface{})
+		flag, stated := data["enabled"].(bool)
+		return true, !stated || flag, nil
 	case 404:
 		// Nextcloud accepted the credential and has no such account.
 		c.readCredentialRefusedAt.CompareAndSwap(refusedAt, 0)
-		return false, nil
+		return false, false, nil
 	case 997:
 		c.noteReadCredentialRefused()
-		return false, ErrNcReadCredentialRefused
+		return false, false, ErrNcReadCredentialRefused
 	default:
-		return false, formatOCSError("/cloud/users/{userid}", ocsResult.OCS.Meta.Statuscode, ocsResult.OCS.Meta.Message, ocsUserLookupHints)
+		return false, false, formatOCSError("/cloud/users/{userid}", ocsResult.OCS.Meta.Statuscode, ocsResult.OCS.Meta.Message, ocsUserLookupHints)
 	}
 }
 
@@ -1109,6 +1119,14 @@ func writeNcPasswordRejected(w http.ResponseWriter) {
 	fmt.Fprint(w, `{"error":"nextcloud_password_rejected"}`)
 }
 
+// writeNcAccountDisabled answers 409 with the code that tells the caller the
+// account is disabled, so it neither provisions nor retries.
+func writeNcAccountDisabled(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	fmt.Fprint(w, `{"error":"nextcloud_account_disabled"}`)
+}
+
 // The closed set of values the purpose query parameter of /internal/nc-token
 // accepts. An absent parameter means ncPurposeInteractive.
 const (
@@ -1252,7 +1270,7 @@ func answerNcTokenFailure(w http.ResponseWriter, step, orcid string, err error) 
 // /internal/nc-provision's job, on its own wider budget. Before any login as
 // the user it asks Nextcloud, as the provisioning account, whether the account
 // exists, because Nextcloud records a login to a missing account as a failed
-// login against id1's own address, which every user shares. Its two 409
+// login against id1's own address, which every user shares. Its three 409
 // answers:
 //
 //   - {"error":"nextcloud_credentials_rejected"}: the account does not exist,
@@ -1261,6 +1279,10 @@ func answerNcTokenFailure(w http.ResponseWriter, step, orcid string, err error) 
 //     every derivation key. Provisioning cannot repair that, so the caller
 //     must not provision. id1 then attempts no login for that ORCID until
 //     ncPasswordBlockCooldown has passed, answering the same code meanwhile.
+//   - {"error":"nextcloud_account_disabled"}: the account is disabled. No
+//     login is attempted and no password block starts, because a disabled
+//     account refuses its login whatever the password. An account disabled
+//     while its mint is in flight is answered the same way.
 //
 // A refused provisioning READ app password is answered 500
 // {"error":"nextcloud_read_credential_refused"} (see answerNcTokenFailure). It
@@ -1335,7 +1357,7 @@ func HandleNcToken(nc *NextcloudClient, derivationKey []byte, internalSecret str
 		// Never log in as an account not known to exist: Nextcloud records that
 		// as a failed login against id1's address, so a burst of brand-new users
 		// would throttle id1 for everyone. The read shares this request's budget.
-		exists, err := nc.UserExists(ctx, orcid)
+		exists, enabled, err := nc.lookupUser(ctx, orcid)
 		if err != nil {
 			answerNcTokenFailure(w, "UserExists", orcid, err)
 			return
@@ -1344,6 +1366,10 @@ func HandleNcToken(nc *NextcloudClient, derivationKey []byte, internalSecret str
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
 			fmt.Fprint(w, `{"error":"nextcloud_credentials_rejected"}`)
+			return
+		}
+		if !enabled {
+			writeNcAccountDisabled(w)
 			return
 		}
 
@@ -1370,6 +1396,13 @@ func HandleNcToken(nc *NextcloudClient, derivationKey []byte, internalSecret str
 		}
 		if err != nil {
 			if errors.Is(err, ErrNextcloudCredentialsRejected) {
+				// A disable that landed after the first read refuses the login
+				// too. Only a positive answer lifts the block: a failed read
+				// leaves the refusal to be treated as a password refusal.
+				if exists, enabled, readErr := nc.lookupUser(ctx, orcid); readErr == nil && exists && !enabled {
+					writeNcAccountDisabled(w)
+					return
+				}
 				// The account exists, so provisioning cannot help: its password
 				// differs from every key id1 holds. Stop logging in as it.
 				nc.blockPassword(orcid)
