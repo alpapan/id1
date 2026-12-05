@@ -27,12 +27,14 @@ func main() {
 		os.Exit(id1.RunMaintenanceCommand(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 	}
 
-	// Load a .env file when present (host deployments); godotenv populates the process
-	// env without overwriting existing variables, so real environment variables
-	// (Kubernetes) win. ResolveConfig reads PORT/DBPATH/NEXTCLOUD_URL/BIND_ADDR via os.Getenv.
-	_ = godotenv.Load(".env")
+	// Load a .env file when present (host deployments). A real environment variable
+	// that is not blank (Kubernetes) wins over the file; an absent or blank one takes
+	// the file's value. Every setting is read with a blank value counting as unset.
+	if values, err := godotenv.Read(".env"); err == nil {
+		id1.ApplyDotEnv(values)
+	}
 	port, dbpath, nextcloudURL, bindAddr := id1.ResolveConfig(os.Getenv)
-	// BIND_ADDR has no default: an unset or empty value, or an unresolved "$(...)"
+	// BIND_ADDR has no default: an unset or blank value, or an unresolved "$(...)"
 	// reference, stops the process here, before anything is opened.
 	listenAddrs, err := id1.ListenAddresses(bindAddr, port)
 	if err != nil {
@@ -86,7 +88,7 @@ func main() {
 	// there (id1.NewNextcloudProxyHandler). NEXTCLOUD_URL stays the address id1's own
 	// Nextcloud API calls use. Every key the proxy reads has no default: a missing one
 	// stops the process here, before anything listens.
-	if os.Getenv("NEXTCLOUD_PROXY_URL") != "" {
+	if id1.EnvUnlessBlank("NEXTCLOUD_PROXY_URL") != "" {
 		proxyConfig, err := id1.ResolveNextcloudProxyConfig(os.Getenv)
 		if err != nil {
 			log.Fatalf("Failed to configure the Nextcloud proxy: %v", err)
@@ -102,21 +104,19 @@ func main() {
 
 	// Register ORCID routes BEFORE the catch-all handler.
 	// The catch-all /{key...} will swallow /auth/orcid/* if registered first.
-	// All three vars are required: missing ORCID_ISSUER_URL would cause a
-	// runtime panic inside NewOrcidHandler (nil config URL). Fail early at
-	// startup with the env-var check rather than at first request.
-	if os.Getenv("ORCID_CLIENT_ID") != "" &&
-		os.Getenv("ORCID_CLIENT_SECRET") != "" &&
-		os.Getenv("ORCID_ISSUER_URL") != "" {
-		orcidHandler, err := id1.NewOrcidHandler(id1KVStore)
-		if err == nil {
-			http.HandleFunc("/auth/orcid", orcidHandler.HandleBegin)
-			http.HandleFunc("/auth/orcid/callback", orcidHandler.HandleCallback)
-			http.HandleFunc("/auth/orcid/exchange", orcidHandler.HandleExchange)
-			fmt.Println("Registered /auth/orcid ORCID OAuth2 handlers")
-		} else {
-			log.Printf("ORCID handler init failed: %v", err)
-		}
+	// With the client credentials set, a missing or invalid ORCID setting stops the
+	// process here, before anything listens (id1.ConfiguredOrcidHandler).
+	orcidHandler, err := id1.ConfiguredOrcidHandler(id1KVStore)
+	if err != nil {
+		log.Fatalf("Failed to configure ORCID sign-in: %v", err)
+	}
+	if orcidHandler != nil {
+		http.HandleFunc("/auth/orcid", orcidHandler.HandleBegin)
+		http.HandleFunc("/auth/orcid/callback", orcidHandler.HandleCallback)
+		http.HandleFunc("/auth/orcid/exchange", orcidHandler.HandleExchange)
+		fmt.Println("Registered /auth/orcid ORCID OAuth2 handlers")
+	} else {
+		fmt.Println("ORCID_CLIENT_ID or ORCID_CLIENT_SECRET not set; /auth/orcid endpoints disabled")
 	}
 
 	// Health check - returns 200 with minimal status JSON. No identity information exposed.
@@ -140,9 +140,9 @@ func main() {
 	// here so the raw 32 bytes match what the bash rotation script computes via
 	// `openssl dgst -macopt hexkey:$NEW_KEY` (which hex-decodes internally). A mismatch
 	// here would silently produce different passwords in Go vs bash.
-	derivationKeyHex := os.Getenv("NC_DERIVATION_KEY")
-	previousDerivationKeyHex := os.Getenv("NC_DERIVATION_KEY_PREV")
-	internalSecret := os.Getenv("ID1_INTERNAL_SECRET")
+	derivationKeyHex := id1.EnvUnlessBlank("NC_DERIVATION_KEY")
+	previousDerivationKeyHex := id1.EnvUnlessBlank("NC_DERIVATION_KEY_PREV")
+	internalSecret := id1.EnvUnlessBlank("ID1_INTERNAL_SECRET")
 	switch {
 	case id1.NcEndpointsEnabled(derivationKeyHex, internalSecret):
 		// The error is discarded because NcEndpointsEnabled selected this branch
@@ -212,7 +212,7 @@ func main() {
 	// and mint a token impersonating a user. The endpoint is safe ONLY where SSL_CA_CERTS
 	// is a DEDICATED CA that signs solely the curatorium backends' annot8r_id1 client certs
 	// - i.e. annot8r_id1, which sets this flag. mTLS still gates it (r.TLS==nil / wrong CA).
-	if os.Getenv("INTERNAL_REGISTER_ENABLED") == "true" {
+	if id1.EnvUnlessBlank("INTERNAL_REGISTER_ENABLED") == "true" {
 		http.HandleFunc("/internal/sovereign/register", id1.HandleInternalRegisterKey())
 		fmt.Println("Registered /internal/sovereign/register trusted key-registration endpoint (mTLS)")
 		// The removal counterpart, behind the same gate: an account purge in a
@@ -293,7 +293,7 @@ func main() {
 
 	// Set up Automerge sync proxy (must be registered before the catch-all handler).
 	// The proxy authenticates each upgrade with a single-use ticket burned from the KV.
-	syncServerAddr := os.Getenv("AUTOMERGE_SYNC_SERVER")
+	syncServerAddr := id1.EnvUnlessBlank("AUTOMERGE_SYNC_SERVER")
 	if syncServerAddr == "" {
 		syncServerAddr = "automerge-sync-server:8100"
 	}

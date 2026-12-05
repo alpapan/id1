@@ -27,17 +27,19 @@ import (
 //
 // When both certs are available, GetCertificate selects the LE cert for
 // SNI names under CURATORIUM_DOMAIN and the cert-manager cert for everything
-// else. CURATORIUM_DOMAIN has no default: if it is unset or empty while an LE
-// cert is configured, GetCertificate refuses (returns an error) rather than
-// guessing a default suffix or matching every SNI name.
+// else. SSL_CA_CERTS is required and has no default. A blank setting counts as
+// unset throughout. CURATORIUM_DOMAIN has no
+// default: if it is unset or blank while an LE cert is configured, GetCertificate
+// refuses (returns an error) rather than guessing a default suffix or matching
+// every SNI name.
 func BuildTLSConfig() (*tls.Config, error) {
 	if os.Getenv("MTLS_ENABLED") != "true" {
 		return nil, nil
 	}
 
-	certFile := os.Getenv("SSL_CERTFILE")
-	keyFile := os.Getenv("SSL_KEYFILE")
-	caFile := os.Getenv("SSL_CA_CERTS")
+	certFile := EnvUnlessBlank("SSL_CERTFILE")
+	keyFile := EnvUnlessBlank("SSL_KEYFILE")
+	caFile := EnvUnlessBlank("SSL_CA_CERTS")
 
 	defaultCert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
@@ -46,8 +48,8 @@ func BuildTLSConfig() (*tls.Config, error) {
 
 	// Try loading the optional LE cert.
 	var leCert *tls.Certificate
-	leCertFile := os.Getenv("SSL_LE_CERTFILE")
-	leKeyFile := os.Getenv("SSL_LE_KEYFILE")
+	leCertFile := EnvUnlessBlank("SSL_LE_CERTFILE")
+	leKeyFile := EnvUnlessBlank("SSL_LE_KEYFILE")
 	if leCertFile != "" && leKeyFile != "" {
 		loaded, err := tls.LoadX509KeyPair(leCertFile, leKeyFile)
 		if err != nil {
@@ -70,7 +72,7 @@ func BuildTLSConfig() (*tls.Config, error) {
 			if leCert == nil {
 				return &defaultCert, nil
 			}
-			domain := os.Getenv("CURATORIUM_DOMAIN")
+			domain := EnvUnlessBlank("CURATORIUM_DOMAIN")
 			if domain == "" {
 				// An LE cert is configured but there is no domain to scope it -
 				// refuse rather than guess a default suffix or match every SNI
@@ -84,27 +86,18 @@ func BuildTLSConfig() (*tls.Config, error) {
 		},
 	}
 
-	// Always set ClientCAs (an EMPTY pool when no CA is configured) so a presented
-	// client cert is verified against THIS pool, never the host system root pool.
-	// Leaving it nil makes VerifyClientCertIfGiven fall back to system roots, which
-	// would fail OPEN to any web-PKI cert on client-cert-gated endpoints. An empty
-	// pool fails closed (no presented cert verifies); a certless client still connects.
-	pool := x509.NewCertPool()
-	if caFile != "" {
-		caPEM, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, fmt.Errorf("id1: failed to read CA cert: %w", err)
-		}
-		if !pool.AppendCertsFromPEM(caPEM) {
-			return nil, fmt.Errorf("id1: failed to parse CA cert")
-		}
+	// ClientCAs is always set, so a presented client cert is verified against THIS
+	// pool, never the host system root pool; a certless client still connects.
+	pool, err := loadClusterCA(caFile)
+	if err != nil {
+		return nil, err
 	}
 	// TRAEFIK_PROXY_CA_FILE is the dedicated CA that signs only Traefik's client
 	// certificate for the /nextcloud proxy (id1-proxy-mtls-ca). It joins the pool so
 	// that certificate verifies on this listener; RequestFromTraefik then requires
 	// the chain to end at this CA, so a certificate from the shared cluster CA
 	// cannot stand in for it.
-	if traefikCAFile := os.Getenv("TRAEFIK_PROXY_CA_FILE"); traefikCAFile != "" {
+	if traefikCAFile := EnvUnlessBlank("TRAEFIK_PROXY_CA_FILE"); traefikCAFile != "" {
 		traefikPEM, err := os.ReadFile(traefikCAFile)
 		if err != nil {
 			return nil, fmt.Errorf("id1: failed to read TRAEFIK_PROXY_CA_FILE: %w", err)
@@ -118,6 +111,24 @@ func BuildTLSConfig() (*tls.Config, error) {
 	return cfg, nil
 }
 
+// loadClusterCA reads the CA that mTLS peers are verified against. caFile is
+// SSL_CA_CERTS and is required: without it an outbound transport would verify
+// servers against the host system root pool.
+func loadClusterCA(caFile string) (*x509.CertPool, error) {
+	if caFile == "" {
+		return nil, fmt.Errorf("id1: SSL_CA_CERTS is required when MTLS_ENABLED=true and has no default")
+	}
+	caPEM, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("id1: failed to read CA cert: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, fmt.Errorf("id1: failed to parse CA cert")
+	}
+	return pool, nil
+}
+
 // BuildTLSTransport builds an *http.Transport configured for mTLS client auth.
 // Returns nil when MTLS_ENABLED is not "true" (use default transport).
 func BuildTLSTransport() (*http.Transport, error) {
@@ -125,9 +136,9 @@ func BuildTLSTransport() (*http.Transport, error) {
 		return nil, nil
 	}
 
-	certFile := os.Getenv("SSL_CERTFILE")
-	keyFile := os.Getenv("SSL_KEYFILE")
-	caFile := os.Getenv("SSL_CA_CERTS")
+	certFile := EnvUnlessBlank("SSL_CERTFILE")
+	keyFile := EnvUnlessBlank("SSL_KEYFILE")
+	caFile := EnvUnlessBlank("SSL_CA_CERTS")
 
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
@@ -138,17 +149,11 @@ func BuildTLSTransport() (*http.Transport, error) {
 		Certificates: []tls.Certificate{cert},
 	}
 
-	if caFile != "" {
-		caPEM, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, fmt.Errorf("id1: failed to read CA cert for transport: %w", err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(caPEM) {
-			return nil, fmt.Errorf("id1: failed to parse CA cert for transport")
-		}
-		tlsCfg.RootCAs = pool
+	pool, err := loadClusterCA(caFile)
+	if err != nil {
+		return nil, err
 	}
+	tlsCfg.RootCAs = pool
 
 	return &http.Transport{TLSClientConfig: tlsCfg}, nil
 }

@@ -10,13 +10,16 @@ package id1
 // Deployment sets this to the container port), then 8080. DBPATH falls back to
 // /mnt/id1db (the Kubernetes PVC mount).
 //
-// BIND_ADDR has no default. It is returned exactly as the environment holds it, and
-// an empty value is refused by ListenAddresses, which main calls straight after this:
-// a listener that is not told which address to bind must not start on every interface.
+// A blank value of any of these counts as unset; any other is used unmodified.
+//
+// BIND_ADDR has no default: an unset or blank value is returned empty and refused by
+// ListenAddresses, which main calls straight after this, because a listener that is
+// not told which address to bind must not start on every interface.
 // BIND_ADDR may list several addresses separated by commas (the Kubernetes Deployment
 // names the pod address from the downward API plus loopback); a host deployment outside
 // Kubernetes (annot8r_id1) names one address in its env file.
 func ResolveConfig(getenv func(string) string) (port, dbpath, nextcloudURL, bindAddr string) {
+	getenv = blankAsUnset(getenv)
 	port = getenv("PORT")
 	if port == "" {
 		// Accept ID1_AUTH_PORT only as a bare numeric port. Kubernetes injects a

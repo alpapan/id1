@@ -33,7 +33,7 @@ func auth(id string, cmd Command, internalSecretHeader string) bool {
 }
 
 // validInternalSecret reports whether header matches the server's configured
-// ID1_INTERNAL_SECRET. An unset (or empty) server-side secret never matches -
+// ID1_INTERNAL_SECRET. An unset or blank server-side secret never matches -
 // not even against an empty header - so a misconfigured deployment fails
 // closed (the bootstrap is refused) rather than degrading to an
 // unauthenticated-allow. The comparison is constant-time to avoid leaking the
@@ -43,11 +43,11 @@ func validInternalSecret(header string) bool {
 }
 
 // secretMatches reports whether a presented header value equals a configured
-// shared secret, in constant time. An empty configured secret or an empty
+// shared secret, in constant time. A blank configured secret or an empty
 // header never matches: a deployment that did not provision the secret refuses
 // every caller instead of accepting every caller.
 func secretMatches(header, secret string) bool {
-	if secret == "" || header == "" {
+	if unlessBlank(secret) == "" || header == "" {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(header), []byte(secret)) == 1
