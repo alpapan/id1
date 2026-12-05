@@ -28,8 +28,9 @@ import (
 // When both certs are available, GetCertificate selects the LE cert for
 // SNI names under CURATORIUM_DOMAIN and the cert-manager cert for everything
 // else. SSL_CA_CERTS is required and has no default. A blank setting counts as
-// unset throughout. CURATORIUM_DOMAIN has no default and is required once an LE
-// cert loads: unset or blank is an error, never a guessed suffix or a match on
+// unset throughout. CURATORIUM_DOMAIN has no
+// default: if it is unset or blank while an LE cert is configured, GetCertificate
+// refuses (returns an error) rather than guessing a default suffix or matching
 // every SNI name.
 func BuildTLSConfig() (*tls.Config, error) {
 	if os.Getenv("MTLS_ENABLED") != "true" {
@@ -59,11 +60,6 @@ func BuildTLSConfig() (*tls.Config, error) {
 		}
 	}
 
-	domain := EnvUnlessBlank("CURATORIUM_DOMAIN")
-	if leCert != nil && domain == "" {
-		return nil, fmt.Errorf("id1: CURATORIUM_DOMAIN must be set to serve the configured Let's Encrypt certificate")
-	}
-
 	cfg := &tls.Config{
 		// NextProtos must explicitly list only http/1.1.
 		// Without this, Go's HTTP server auto-adds "h2" (HTTP/2) to ALPN.
@@ -75,6 +71,13 @@ func BuildTLSConfig() (*tls.Config, error) {
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			if leCert == nil {
 				return &defaultCert, nil
+			}
+			domain := EnvUnlessBlank("CURATORIUM_DOMAIN")
+			if domain == "" {
+				// An LE cert is configured but there is no domain to scope it -
+				// refuse rather than guess a default suffix or match every SNI
+				// via a bare empty-string suffix comparison.
+				return nil, fmt.Errorf("id1: CURATORIUM_DOMAIN must be set to serve the configured Let's Encrypt certificate")
 			}
 			if strings.HasSuffix(hello.ServerName, "."+domain) {
 				return leCert, nil

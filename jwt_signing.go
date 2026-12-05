@@ -173,19 +173,6 @@ var (
 	_memPrivKey *rsa.PrivateKey
 )
 
-// InitSigningKeyAtBoot resolves the signing key before the server listens. It
-// returns whether the process must stop and the line to log. A supplied
-// ID1_JWT_PRIVATE_KEY is the only key GetOrCreateSigningKey will use, so one it
-// cannot use (no ID1_JWT_KEY_ID, or not a private key) stops the process. A
-// failure with no supplied key is logged and the process carries on.
-func InitSigningKeyAtBoot(kvStore KeyValueStore) (fatal bool, message string) {
-	if _, _, err := GetOrCreateSigningKey(kvStore); err != nil {
-		supplied := EnvUnlessBlank("ID1_JWT_PRIVATE_KEY") != ""
-		return supplied, fmt.Sprintf("Failed to initialize JWT signing key: %v", err)
-	}
-	return false, "JWT signing key initialized"
-}
-
 // GetOrCreateSigningKey returns the id1 JWT signing key, preferring the env
 // var populated from the curatorium-secrets Secret, then falling back to the
 // KV store (legacy transitional path), then generating + persisting if absent
