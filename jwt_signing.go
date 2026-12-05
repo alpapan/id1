@@ -120,6 +120,16 @@ const (
 	jwtExpirationHours = 1
 )
 
+// previousKeyOverlap is how long after a rotation the previous signing key stays
+// trusted: one token lifetime, so a token signed before the rotation can reach
+// its own expiry.
+const previousKeyOverlap = jwtExpirationHours * time.Hour
+
+// rotatedAtHeader is the PEM header on the entry at pubKeyPrevPath that records,
+// in RFC 3339, when that key was rotated out. It is part of the same entry as the
+// key, so one write stores both.
+const rotatedAtHeader = "Rotated-At"
+
 // jwtAudience returns the JWT audience claim, overridable via ID1_JWT_AUDIENCE.
 // An unset or blank value falls back to the curatorium default, so curatorium is
 // byte-for-byte unaffected. A dedicated instance (e.g. annot8r_id1) sets this to
@@ -554,15 +564,36 @@ func resolveSigningPublicKey(kvStore KeyValueStore) (*rsa.PublicKey, error) {
 	return rsaPubKey, nil
 }
 
-// resolvePreviousSigningPublicKey returns the previous signing public key that
-// rotateSigningKey leaves in the KV store for the one-hour rotation overlap, or
-// nil when there is none. getJWKS publishes the same key under the same rule:
-// absent, empty or unparseable means no previous key, never an error.
-func resolvePreviousSigningPublicKey(kvStore KeyValueStore) *rsa.PublicKey {
+// previousPublicKeyPEM returns the entry at pubKeyPrevPath, and the time it
+// retires (previousKeyOverlap after its rotatedAtHeader time), while that time
+// is in the future; otherwise nil and the zero time. An absent, empty or
+// unparseable entry, or one whose rotation time is missing or unreadable, means
+// there is no previous key, never an error. This is the one age check behind
+// both verification and JWKS publication.
+func previousPublicKeyPEM(kvStore KeyValueStore) ([]byte, time.Time) {
 	prevPEM, err := kvStore.CmdGet(pubKeyPrevPath)
 	if err != nil || len(prevPEM) == 0 {
-		return nil
+		return nil, time.Time{}
 	}
+	block, _ := pem.Decode(prevPEM)
+	if block == nil {
+		return nil, time.Time{}
+	}
+	rotatedAt, err := time.Parse(time.RFC3339, block.Headers[rotatedAtHeader])
+	if err != nil {
+		return nil, time.Time{}
+	}
+	retiresAt := rotatedAt.Add(previousKeyOverlap)
+	if !time.Now().Before(retiresAt) {
+		return nil, time.Time{}
+	}
+	return prevPEM, retiresAt
+}
+
+// resolvePreviousSigningPublicKey returns the previous signing public key that
+// previousPublicKeyPEM allows, or nil when there is none.
+func resolvePreviousSigningPublicKey(kvStore KeyValueStore) *rsa.PublicKey {
+	prevPEM, _ := previousPublicKeyPEM(kvStore)
 	block, _ := pem.Decode(prevPEM)
 	if block == nil {
 		return nil
@@ -579,8 +610,7 @@ func resolvePreviousSigningPublicKey(kvStore KeyValueStore) *rsa.PublicKey {
 }
 
 // resolveVerificationKeys returns the keys a token may verify under: id1's
-// current public key first, then the previous key while the rotation overlap
-// leaves one in the KV store. It is the set getJWKS publishes.
+// current public key first, then the previous key during the rotation overlap.
 func resolveVerificationKeys(kvStore KeyValueStore) (jwt.VerificationKeySet, error) {
 	current, err := resolveSigningPublicKey(kvStore)
 	if err != nil {
@@ -635,7 +665,10 @@ func ValidateRS256JWTID1Claims(tokenStr string, kvStore KeyValueStore) (id1Token
 
 // rotateSigningKey moves current key to _system/priv/jwt-signing-key-prev and
 // _system/pub/jwt-signing-key-prev, then generates a new current key.
-// Previous key remains in JWKS for 1-hour overlap to allow in-flight JWTs to validate.
+// The previous public key carries its rotation time and stays in JWKS and in
+// verification for previousKeyOverlap, so in-flight JWTs still validate. No
+// production code calls this function. It writes the KV store only, so a signing
+// key taken from ID1_JWT_PRIVATE_KEY or the in-memory cache keeps signing.
 func rotateSigningKey(kvStore KeyValueStore) error {
 	// Get current private key
 	privPEM, err := kvStore.CmdGet(privKeyPath)
@@ -649,11 +682,18 @@ func rotateSigningKey(kvStore KeyValueStore) error {
 		return fmt.Errorf("no existing public key to rotate")
 	}
 
+	// Stamp the outgoing public key with the time it is rotated out.
+	pubBlock, _ := pem.Decode(pubPEM)
+	if pubBlock == nil {
+		return fmt.Errorf("failed to decode existing public key PEM")
+	}
+	pubBlock.Headers = map[string]string{rotatedAtHeader: time.Now().UTC().Format(time.RFC3339)}
+
 	// Store current keys as previous
 	if err := kvStore.CmdSet(privKeyPrevPath, privPEM); err != nil {
 		return fmt.Errorf("failed to store previous private key: %w", err)
 	}
-	if err := kvStore.CmdSet(pubKeyPrevPath, pubPEM); err != nil {
+	if err := kvStore.CmdSet(pubKeyPrevPath, pem.EncodeToMemory(pubBlock)); err != nil {
 		return fmt.Errorf("failed to store previous public key: %w", err)
 	}
 
@@ -697,6 +737,9 @@ type JWK struct {
 	N   string `json:"n"`
 	E   string `json:"e"`
 	Alg string `json:"alg"`
+	// RetireAt is set on the previous signing key only: the Unix time, in
+	// seconds, from which every verifier of this key set refuses the key.
+	RetireAt int64 `json:"retire_at,omitempty"`
 }
 
 // JWKS represents a JSON Web Key Set (RFC 7517).
@@ -759,11 +802,11 @@ func getJWKS(kvStore KeyValueStore) ([]byte, error) {
 	}
 
 	// Previous public key (for rotation overlap) always comes from KV.
-	prevPubPEM, err := kvStore.CmdGet(pubKeyPrevPath)
-	if err == nil && len(prevPubPEM) > 0 {
+	if prevPubPEM, retiresAt := previousPublicKeyPEM(kvStore); prevPubPEM != nil {
 		if jwk, err := pemToJWK(prevPubPEM); err == nil {
 			jwk.Use = "sig"
 			jwk.Alg = "RS256"
+			jwk.RetireAt = retiresAt.Unix()
 			jwks.Keys = append(jwks.Keys, *jwk)
 		}
 	}

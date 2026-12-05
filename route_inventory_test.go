@@ -79,8 +79,8 @@ var wantRoutes = map[string]exposure{
 	// The matchers are enumerated in config.py::_frontend_traefik_route_yaml:
 	// the exact paths /sync, /auth/sovereign/token, /auth/sovereign/register/begin,
 	// /auth/sovereign/register/commit, /auth/sovereign/devices, /auth/orcid,
-	// /auth/orcid/callback, /auth/orcid/exchange, /auth/refresh, /auth/sync_ticket
-	// and /pub/jwks.json, and PathPrefix /nextcloud/remote.php/dav. There is no
+	// /auth/orcid/callback, /auth/orcid/exchange, /auth/refresh and
+	// /pub/jwks.json, and PathPrefix /nextcloud/remote.php/dav. There is no
 	// /auth/* sweep, which is why the two build-tagged mints below are not
 	// public despite sitting under /auth/, and only the WebDAV subpath of the
 	// Nextcloud proxy is reachable rather than the whole prefix.
@@ -88,7 +88,6 @@ var wantRoutes = map[string]exposure{
 	"/auth/orcid/callback":            exposurePublic,
 	"/auth/orcid/exchange":            exposurePublic,
 	"/auth/refresh":                   exposurePublic,
-	"/auth/sync_ticket":               exposurePublic,
 	"/auth/sovereign/token":           exposurePublic,
 	"/auth/sovereign/register/begin":  exposurePublic,
 	"/auth/sovereign/register/commit": exposurePublic,

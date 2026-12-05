@@ -8,7 +8,7 @@
 - Traefik routes these to id1 by exact path (`Config._frontend_traefik_route_yaml`):
   - `/auth/sovereign/token`, `/auth/sovereign/register/begin`, `/auth/sovereign/register/commit`, `/auth/sovereign/devices`
   - `/auth/orcid`, `/auth/orcid/callback`, `/auth/orcid/exchange` (the browser redeems the one-time login code the callback redirect carries for the JWT)
-  - `/auth/refresh`, `/auth/sync_ticket`, `/pub/jwks.json`, `/sync`
+  - `/auth/refresh`, `/pub/jwks.json`, `/sync`
   - plus the `/nextcloud/remote.php/dav` prefix
 - `/internal/*` is not on that list: reachable only in-cluster. Everything else is ClusterIP-internal.
 - CORS: `Access-Control-Allow-Origin` is sent only when the request's `Origin` equals the pod variable `CURATORIUM_BROWSER_ORIGIN` exactly.

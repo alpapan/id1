@@ -59,7 +59,7 @@ type orcidCodeEntry struct {
 // storeOrcidLoginCode stores jwtToken in the id1 KV store under a fresh
 // one-time code and returns the code. 32 random bytes -> unpadded base64url
 // (alphabet A-Za-z0-9-_), so the code is a single, path-safe KV key segment.
-// The same shape as the sync ticket in sync_ticket.go.
+// The same shape as the sync ticket in sync_ticket_internal.go.
 func storeOrcidLoginCode(jwtToken, bind string) (string, error) {
 	codeBytes := make([]byte, 32)
 	if _, err := io.ReadFull(rand.Reader, codeBytes); err != nil {

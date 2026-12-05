@@ -262,12 +262,6 @@ func main() {
 	// the route nor the handler.
 	id1.RegisterTestMintRoutes(http.DefaultServeMux, id1KVStore)
 
-	// Single-use sync-ticket mint: an authenticated (RS256 JWT) caller exchanges its
-	// token for a short-TTL opaque ticket used to authenticate the header-less /sync
-	// WebSocket upgrade below. Registered before the catch-all handler.
-	http.HandleFunc("/auth/sync_ticket", id1.HandleSyncTicket(id1KVStore))
-	fmt.Println("Registered /auth/sync_ticket single-use sync-ticket mint endpoint")
-
 	// Internal report-scoped sync-ticket mint: the backend calls this once it has
 	// evaluated fn_user_can_write_report for a specific report, to mint a ticket
 	// carrying the report scope and the write verdict (same X-ID1-Internal-Secret

@@ -221,14 +221,13 @@ func TestInternalSyncTicket_BodyCapped(t *testing.T) {
 }
 
 // TestInternalSyncTicket_GarbageCollectedByDotAfter verifies the TTL-scheduled
-// delete of a report-scoped ticket VALUE (the JSON shape this route stores,
-// rather than HandleSyncTicket's plain subject bytes) is still authorized and
-// swept by dotAfter - the x-id/TTL scheduling path does not care about the
-// value's shape. Mirrors TestSyncTicketGarbageCollectedByDotAfter in
-// sync_ticket_test.go, which proves the same property for the unscoped
-// route's plain-bytes value; this test seeds the same way (short TTL,
-// dotAfter(dbpath) called directly after sleeping past it) but with the
-// report-scoped JSON value this route actually produces.
+// delete of a report-scoped ticket VALUE (the JSON shape this route stores) is
+// authorized and swept by dotAfter - the x-id/TTL scheduling path does not care
+// about the value's shape. Mirrors TestSyncTicketGarbageCollectedByDotAfter in
+// sync_ticket_test.go, which proves the same property for a plain-bytes value;
+// this test seeds the same way (short TTL, dotAfter(dbpath) called directly
+// after sleeping past it) but with the report-scoped JSON value this route
+// produces.
 func TestInternalSyncTicket_GarbageCollectedByDotAfter(t *testing.T) {
 	setupTestKVStore(t)
 

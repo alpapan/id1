@@ -305,7 +305,11 @@ func TestRotateSigningKey_KeepsPreviousKey(t *testing.T) {
 	// Verify previous public key saved at -prev path
 	storedPubKeyPrev, err := kv.CmdGet("_system/pub/jwt-signing-key-prev")
 	require.NoError(t, err)
-	assert.Equal(t, storedPubKey1, storedPubKeyPrev, "Previous public key should be at _system/pub/jwt-signing-key-prev")
+	oldBlock, _ := pem.Decode(storedPubKey1)
+	prevBlock, _ := pem.Decode(storedPubKeyPrev)
+	require.NotNil(t, oldBlock)
+	require.NotNil(t, prevBlock)
+	assert.Equal(t, oldBlock.Bytes, prevBlock.Bytes, "Previous public key should be at _system/pub/jwt-signing-key-prev")
 }
 
 func TestGetJWKS_ReturnsBothKeysDuringRotationOverlap(t *testing.T) {

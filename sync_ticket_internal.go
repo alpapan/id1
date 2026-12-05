@@ -28,10 +28,9 @@ import (
 var automergeIDPattern = regexp.MustCompile(`^[1-9A-HJ-NP-Za-km-z]{20,64}$`)
 
 // syncTicketReportValue is the JSON value stored in the KV for a
-// report-scoped or grid-scoped sync ticket minted by this route. It differs
-// from HandleSyncTicket's plain-subject-bytes value, which the unscoped
-// (browser-minted grid) path still uses; SyncProxy (sync_proxy.go) must parse
-// both shapes when it recovers a ticket's value before burning it.
+// report-scoped or grid-scoped sync ticket minted by this route. SyncProxy
+// (sync_proxy.go) refuses a ticket whose value is a bare subject rather than
+// this shape (an unscoped ticket).
 // AutomergeID is populated only for a "grid" scope value; ReportID and
 // Verdict are populated only for a "report" scope value - the two identifying
 // shapes never overlap in one stored value.
@@ -75,10 +74,9 @@ type internalSyncTicketRequest struct {
 // mints a ticket that mixes the two scopes' identifying fields. Any other
 // scope value is refused with 400.
 //
-// The minted ticket is stored at _syncticket/{ticket} - the SAME KV namespace
-// and TTL (syncTicketPrefix, syncTicketTTL) HandleSyncTicket uses, so it is
-// swept and single-use-burned identically - but its value is the JSON shape
-// syncTicketReportValue rather than a bare subject string.
+// The minted ticket is stored at _syncticket/{ticket} (syncTicketPrefix, with
+// TTL syncTicketTTL) and is single-use: SyncProxy burns it on the upgrade. Its
+// value is the JSON shape syncTicketReportValue.
 func HandleInternalSyncTicket(kvStore KeyValueStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !validInternalSecret(r.Header.Get("X-ID1-Internal-Secret")) {
