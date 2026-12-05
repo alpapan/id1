@@ -65,7 +65,7 @@ test-race = {cmd = "bash -c 'go test -v -count=1 -p \"$(scripts/cpu_share.sh)\" 
 # the storage node over ssh when the checkout's env file declares CURATORIUM_STORAGE_NODE_ADDRESS and
 # locally otherwise (bin/storage_node_run.sh at the monorepo root). They compile in the untagged shape,
 # so one run covers them.
-test-walkers = {cmd = "bash -c '[ -n \"${CURATORIUM_ON_STORAGE_NODE:-}\" ] || ! [ -f ../../bin/storage_node_run.sh ] || exec bash ../../bin/storage_node_run.sh pixi run test-walkers \"$@\"; P=$(scripts/cpu_share.sh) || exit 69; go test -v -count=1 -p \"$P\" -run \"^TestWalker\" ./... \"$@\"' _", description = "[walkers] The Go walker tests (^TestWalker) alone."}
+test-walkers = {cmd = "bash -c '[[ ${CURATORIUM_ON_STORAGE_NODE-} == *[![:space:]]* ]] || unset CURATORIUM_ON_STORAGE_NODE; [ -n \"${CURATORIUM_ON_STORAGE_NODE:-}\" ] || ! [ -f ../../bin/storage_node_run.sh ] || exec bash ../../bin/storage_node_run.sh pixi run test-walkers \"$@\"; P=$(scripts/cpu_share.sh) || exit 69; go test -v -count=1 -p \"$P\" -run \"^TestWalker\" ./... \"$@\"' _", description = "[walkers] The Go walker tests (^TestWalker) alone."}
 
 # `pixi run -m apps/id1/pixi.toml test-integration`
 # Live end-to-end tests gated behind the `integration` build tag (the default `test`
