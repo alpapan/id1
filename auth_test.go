@@ -182,7 +182,7 @@ func TestAuth_AnonymousOverwriteBlockedAfterSingularBootstrap(t *testing.T) {
 	}
 }
 
-// TestAuth_NewIdBootstrapRequiresInternalSecret verifies that the anonymous
+// TestAuth_NewIdBootstrapRequiresInternalSecret verifies that the
 // new-id bootstrap (Set to {id}/pub/key for an id that does not yet exist) is
 // gated on the ID1_INTERNAL_SECRET header: no secret configured, no header, or
 // a wrong header must all be rejected; only the correct header is authorized.

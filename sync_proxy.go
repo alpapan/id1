@@ -28,10 +28,12 @@ import (
 // Uses gorilla/websocket on both sides for proper bidirectional frame relay,
 // rather than httputil.ReverseProxy which doesn't handle WebSocket streaming.
 //
-// Auth: every upgrade must present a valid single-use ?ticket= minted by
-// HandleSyncTicket - without one, an anonymous internet caller cannot reach the
-// collaborative document content. The ticket lives in the id1 KV and is burned via a
-// delete-first CmdDel on the leaf key (a single-winner atomic unlink).
+// Auth: every upgrade must present a valid single-use report-scoped or grid-scoped
+// ?ticket= minted by HandleInternalSyncTicket - without one, an anonymous internet
+// caller cannot reach the collaborative document content. An unscoped ticket (a
+// stored value that is a bare subject) is refused with 403. The ticket lives in the
+// id1 KV and is burned via a delete-first CmdDel on the leaf key (a single-winner
+// atomic unlink).
 func SyncProxy(target string, kvStore KeyValueStore) (http.HandlerFunc, error) {
 	scheme := "ws"
 	var tlsConfig *tls.Config
@@ -93,11 +95,10 @@ func SyncProxy(target string, kvStore KeyValueStore) (http.HandlerFunc, error) {
 			return
 		}
 
-		// Parse the recovered value. Two shapes exist: the report-or-grid-scoped
-		// JSON HandleInternalSyncTicket stores, and the plain subject bytes
-		// HandleSyncTicket stores for the browser-minted unscoped path (always
-		// refused below). Try JSON first; fall back to treating the raw bytes as
-		// a plain subject. An empty subject in either shape aborts the upgrade
+		// Parse the recovered value. The admissible shape is the report-or-grid-
+		// scoped JSON HandleInternalSyncTicket stores. Try JSON first; fall back
+		// to treating the raw bytes as a plain subject, an unscoped ticket
+		// (always refused below). An empty subject in either shape aborts the upgrade
 		// rather than proceeding unauthenticated.
 		var subject, scope string
 		var reportID int64

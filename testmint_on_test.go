@@ -93,10 +93,20 @@ func TestRegisterTestMintRoutes_OptInHasNoDefault(t *testing.T) {
 
 // With the opt-in on and no secret, the route must never open: boot halts.
 func TestRegisterTestMintRoutes_OnWithoutSecretHalts(t *testing.T) {
-	t.Setenv("ENV", "test")
-	t.Setenv(testMintEnableEnv, "on")
-	t.Setenv(testMintSecretEnv, "")
-	assert.Panics(t, func() { RegisterTestMintRoutes(http.NewServeMux(), ID1KeyValueStore{}) })
+	secrets := map[string]string{"empty": "", "blank": blankSetting}
+	var names []string
+	for name := range secrets {
+		names = append(names, name)
+	}
+	requireCaseIDs(t, names, "empty", "blank")
+	for name, secret := range secrets {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ENV", "test")
+			t.Setenv(testMintEnableEnv, "on")
+			t.Setenv(testMintSecretEnv, secret)
+			assert.Panics(t, func() { RegisterTestMintRoutes(http.NewServeMux(), ID1KeyValueStore{}) })
+		})
+	}
 }
 
 func TestHandleTestUser_RequiresTheSecretHeader(t *testing.T) {

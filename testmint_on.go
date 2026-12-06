@@ -26,8 +26,8 @@ const (
 // only when ENV is dev or test AND the site has declared ID1_TEST_MINT=on. The
 // opt-in has no default: unset or any value other than "on" or "off" halts boot, so
 // a deployment never gains the mint by omission. With the opt-in on, the secret
-// ID1_TEST_MINT_SECRET must be set too; an empty one halts boot rather than
-// leaving the route open.
+// ID1_TEST_MINT_SECRET must be set too; an empty or blank one halts boot rather
+// than leaving the route open.
 func RegisterTestMintRoutes(mux *http.ServeMux, kvStore KeyValueStore) {
 	if !IsDevOrTestEnv(os.Getenv("ENV")) {
 		return
@@ -39,7 +39,7 @@ func RegisterTestMintRoutes(mux *http.ServeMux, kvStore KeyValueStore) {
 	default:
 		panic(testMintEnableEnv + " is required and has no default; set it to \"on\" or \"off\" for this deployment")
 	}
-	if os.Getenv(testMintSecretEnv) == "" {
+	if EnvUnlessBlank(testMintSecretEnv) == "" {
 		panic(testMintSecretEnv + " is required when " + testMintEnableEnv + "=on and has no default")
 	}
 	mux.HandleFunc("/auth/test_user", HandleTestUser(kvStore))

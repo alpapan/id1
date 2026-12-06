@@ -21,7 +21,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -163,31 +162,51 @@ type OrcidHandler struct {
 	pause func(time.Duration)
 }
 
-// NewOrcidHandler builds an OrcidHandler from environment variables.
-// Required env vars: ORCID_CLIENT_ID, ORCID_CLIENT_SECRET, ORCID_ISSUER_URL.
-// Optional env vars:
-//   - ORCID_REDIRECT_URL: absolute callback URL registered with ORCID
-//     (e.g. http://<node_ip>:8001/auth/orcid/callback)
-//   - FRONTEND_URL: URL to redirect to after successful ORCID authentication
-//
-// All three required vars are also checked by the caller in main.go_ before
-// this function is invoked, but they are validated here too for safety.
+// ConfiguredOrcidHandler returns the ORCID sign-in handler the environment
+// configures. Without both ORCID_CLIENT_ID and ORCID_CLIENT_SECRET sign-in is
+// off: it returns no handler and no error. With both, every other setting
+// NewOrcidHandler reads is required, and its error must stop the process.
+func ConfiguredOrcidHandler(kvStore KeyValueStore) (*OrcidHandler, error) {
+	if EnvUnlessBlank("ORCID_CLIENT_ID") == "" || EnvUnlessBlank("ORCID_CLIENT_SECRET") == "" {
+		return nil, nil
+	}
+	return NewOrcidHandler(kvStore)
+}
+
+// NewOrcidHandler builds an OrcidHandler from environment variables. All of
+// these are required and have no default; a blank value counts as unset:
+//   - ORCID_CLIENT_ID, ORCID_CLIENT_SECRET
+//   - ORCID_ISSUER_URL: base URL of ORCID's OAuth endpoints
+//   - ORCID_REDIRECT_URL: absolute callback URL registered with ORCID, ending
+//     /auth/orcid/callback
+//   - FRONTEND_URL: absolute http(s) URL the browser lands on after ORCID
+//     authentication; its origin is the only one a redirect_uri may name
 func NewOrcidHandler(kvStore KeyValueStore) (*OrcidHandler, error) {
-	issuerURL := os.Getenv("ORCID_ISSUER_URL")
+	issuerURL := EnvUnlessBlank("ORCID_ISSUER_URL")
 	if issuerURL == "" {
 		return nil, fmt.Errorf("ORCID_ISSUER_URL is required")
 	}
-	clientID := os.Getenv("ORCID_CLIENT_ID")
+	clientID := EnvUnlessBlank("ORCID_CLIENT_ID")
 	if clientID == "" {
 		return nil, fmt.Errorf("ORCID_CLIENT_ID is required")
 	}
-	clientSecret := os.Getenv("ORCID_CLIENT_SECRET")
+	clientSecret := EnvUnlessBlank("ORCID_CLIENT_SECRET")
 	if clientSecret == "" {
 		return nil, fmt.Errorf("ORCID_CLIENT_SECRET is required")
 	}
 
-	redirectURL := os.Getenv("ORCID_REDIRECT_URL")
-	frontendURL := os.Getenv("FRONTEND_URL")
+	redirectURL := EnvUnlessBlank("ORCID_REDIRECT_URL")
+	if redirectURL == "" {
+		return nil, fmt.Errorf("ORCID_REDIRECT_URL is required")
+	}
+	frontendURL := EnvUnlessBlank("FRONTEND_URL")
+	if frontendURL == "" {
+		return nil, fmt.Errorf("FRONTEND_URL is required")
+	}
+	// The value is not echoed: a URL can carry credentials.
+	if u, err := url.Parse(frontendURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return nil, fmt.Errorf("FRONTEND_URL must be an absolute http or https URL with a host")
+	}
 
 	return &OrcidHandler{
 		oauth2Config: &oauth2.Config{
@@ -234,23 +253,14 @@ func (h *OrcidHandler) HandleBegin(w http.ResponseWriter, r *http.Request) {
 	if redirectURI == "" {
 		redirectURI = h.frontendURL
 	} else {
-		// SECURITY: Validate redirect_uri against allowed origins to prevent open redirect.
-		// Compare parsed URL origin (scheme + host + port), not string prefix.
-		// In dev, frontendURL may be empty - in that case, allow any localhost URI.
+		// SECURITY: the login code is appended to the redirect target, so only a
+		// redirect_uri on frontendURL's origin is accepted. Compare the parsed
+		// origin (scheme + host + port), never a string prefix; anything else,
+		// a malformed URL included, falls back to frontendURL.
 		parsedRedirect, rErr := url.Parse(redirectURI)
-		if rErr != nil {
-			// Malformed URL - fall back to frontendURL
+		parsedFrontend, fErr := url.Parse(h.frontendURL)
+		if rErr != nil || fErr != nil || parsedRedirect.Scheme != parsedFrontend.Scheme || parsedRedirect.Host != parsedFrontend.Host {
 			redirectURI = h.frontendURL
-		} else if h.frontendURL != "" {
-			// frontendURL is configured - validate redirect_uri matches its origin
-			parsedFrontend, fErr := url.Parse(h.frontendURL)
-			if fErr != nil || parsedRedirect.Scheme != parsedFrontend.Scheme || parsedRedirect.Host != parsedFrontend.Host {
-				// Origin mismatch - fall back to frontendURL
-				redirectURI = h.frontendURL
-			}
-		} else if parsedRedirect.Hostname() != "localhost" {
-			// No frontendURL configured - only allow localhost
-			redirectURI = ""
 		}
 	}
 
@@ -336,9 +346,8 @@ func truncatedLogValue(s string) string {
 // extracts the ORCID iD from the token response via token.Extra("orcid"),
 // validates it matches the ORCID format, signs an id1 JWT and stores it under a
 // one-time login code (see HandleExchange). It redirects to the redirect target
-// with ?code=<login code>; the JWT itself never appears in the URL. If no
-// redirect target or frontend URL is configured, it returns the JWT as a JSON
-// body {"token": ...} instead.
+// with ?code=<login code>; the JWT itself never appears in the URL or the answer.
+// With neither a stored redirect target nor a frontend URL it answers 500.
 func (h *OrcidHandler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	if state == "" {
@@ -521,10 +530,9 @@ func (h *OrcidHandler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		redirectTarget = h.frontendURL
 	}
 
-	// Return JWT instead of ORCID iD
 	if redirectTarget == "" {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"token":%q}`, jwtToken)
+		log.Printf("orcid callback refused: no redirect target to hand the login code to")
+		http.Error(w, "no redirect target", http.StatusInternalServerError)
 		return
 	}
 

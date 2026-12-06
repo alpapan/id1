@@ -22,11 +22,11 @@ import (
 func HostDaemon() bool { return os.Getenv("ID1_HOST_DAEMON") == "true" }
 
 // browserOrigin returns the one browser origin id1 answers CORS for, set via
-// CURATORIUM_BROWSER_ORIGIN. There is no default: an unset value panics, since
-// a guessed origin would let the wrong site read id1's responses. This panic is
-// process-level fail-fast, not per-request: main's startup path resolves the
-// origin before the HTTP server starts listening, so a missing value stops the
-// process at boot.
+// CURATORIUM_BROWSER_ORIGIN. There is no default: an unset or blank value
+// panics, since a guessed origin would let the wrong site read id1's responses.
+// This panic is process-level fail-fast, not per-request: main's startup path
+// resolves the origin before the HTTP server starts listening, so the process
+// stops at boot.
 //
 // The host daemon (HostDaemon) has no browser origin: it returns "" and never
 // reads the variable, so a value left in its environment is not honoured. An
@@ -35,7 +35,7 @@ func browserOrigin() string {
 	if HostDaemon() {
 		return ""
 	}
-	v := os.Getenv("CURATORIUM_BROWSER_ORIGIN")
+	v := EnvUnlessBlank("CURATORIUM_BROWSER_ORIGIN")
 	if v == "" {
 		panic("CURATORIUM_BROWSER_ORIGIN is required and has no default; set it to the origin browsers load Curatorium from")
 	}

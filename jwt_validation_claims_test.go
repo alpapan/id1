@@ -11,6 +11,8 @@ package id1
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json"
+	"encoding/pem"
 	"testing"
 	"time"
 
@@ -98,6 +100,63 @@ func TestRS256ValidatorsPinTheAlgorithmToRS256(t *testing.T) {
 				token := signClaimsWith(t, method, priv, kid, jwtIssuer(), []string{jwtAudience()})
 				require.Error(t, v.validate(token, kv), "%s must be refused", method.Alg())
 			}
+		})
+	}
+}
+
+// The previous key is trusted for one hour from the Rotated-At time stored with
+// it. Each token here is freshly signed, so its own exp never refuses it.
+func TestPreviousKeyIsTrustedOnlyDuringTheRotationOverlap(t *testing.T) {
+	stamp := func(age time.Duration) map[string]string {
+		return map[string]string{"Rotated-At": time.Now().Add(-age).UTC().Format(time.RFC3339)}
+	}
+	cases := []struct {
+		name    string
+		headers map[string]string
+		trusted bool
+	}{
+		{"rotated 59 minutes ago", stamp(59 * time.Minute), true},
+		{"rotated 61 minutes ago", stamp(61 * time.Minute), false},
+		{"no rotation time", nil, false},
+		{"unreadable rotation time", map[string]string{"Rotated-At": "yesterday"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("ID1_JWT_PRIVATE_KEY", "")
+			kv := setupTestKVStore(t)
+			oldKid, oldPriv, err := GetOrCreateSigningKey(kv)
+			require.NoError(t, err)
+			require.NoError(t, rotateSigningKey(kv))
+			_memKeyMu.Lock()
+			_memKeyID = ""
+			_memPrivKey = nil
+			_memKeyMu.Unlock()
+
+			stored, err := kv.CmdGet(pubKeyPrevPath)
+			require.NoError(t, err)
+			block, _ := pem.Decode(stored)
+			require.NotNil(t, block)
+			block.Headers = c.headers
+			require.NoError(t, kv.CmdSet(pubKeyPrevPath, pem.EncodeToMemory(block)))
+
+			token := signClaimsWith(t, jwt.SigningMethodRS256, oldPriv, oldKid, jwtIssuer(), []string{jwtAudience()})
+			for _, v := range rs256Validators {
+				if c.trusted {
+					require.NoError(t, v.validate(token, kv), "%s must accept the previous key", v.name)
+				} else {
+					require.Error(t, v.validate(token, kv), "%s must refuse the previous key", v.name)
+				}
+			}
+
+			raw, err := getJWKS(kv)
+			require.NoError(t, err)
+			var set JWKS
+			require.NoError(t, json.Unmarshal(raw, &set))
+			published := false
+			for _, key := range set.Keys {
+				published = published || key.Kid == oldKid
+			}
+			require.Equal(t, c.trusted, published, "JWKS publication of the previous key")
 		})
 	}
 }

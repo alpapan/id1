@@ -90,7 +90,7 @@ func NewNextcloudProxyHandler(cfg NextcloudProxyConfig) http.Handler {
 }
 
 // ResolveNextcloudProxyConfig reads the proxy configuration through getenv. Every key
-// it reads has no default; a missing or malformed value is an error naming the key.
+// it reads has no default; a missing, blank or malformed value is an error naming the key.
 //
 //   - NEXTCLOUD_PROXY_URL: https URL of Nextcloud's id1-only port.
 //   - EDGE_PROOF_METHOD: connector-address or edge-secret.
@@ -102,6 +102,7 @@ func NewNextcloudProxyHandler(cfg NextcloudProxyConfig) http.Handler {
 //   - NEXTCLOUD_SERVER_CA_FILE: the CA that signed Nextcloud's server certificate.
 func ResolveNextcloudProxyConfig(getenv func(string) string) (NextcloudProxyConfig, error) {
 	var cfg NextcloudProxyConfig
+	getenv = blankAsUnset(getenv)
 	target := getenv("NEXTCLOUD_PROXY_URL")
 	if target == "" {
 		return cfg, fmt.Errorf("id1: NEXTCLOUD_PROXY_URL is not set")

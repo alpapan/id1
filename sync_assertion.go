@@ -32,14 +32,14 @@ const syncAssertionTTL = 60 * time.Second
 
 // syncAssertionClaims extends jwt.RegisteredClaims with the report-scope,
 // write-verdict and grid-automerge-id fields the sync server's admission gate
-// consults. Scope is "report", "unscoped" (the browser-minted plain-subject
-// ticket shape, refused unconditionally by both SyncProxy and the sync
-// server's admission gate) or "grid" (a backend-minted grid ticket naming one
-// Automerge id). ReportID and Write use `omitempty` and are
-// populated only for a "report" scope mint; AutomergeID uses `omitempty` and
-// is populated only for a "grid" scope mint - each scope's identifying claim
-// is entirely absent, not zero-valued, on every other scope, so a decoder
-// cannot mistake "no report"/"no grid id" for a zero value.
+// consults. Scope is "report", "unscoped" (a bare-subject ticket value, refused
+// unconditionally by both SyncProxy and the sync server's admission gate) or
+// "grid" (a backend-minted grid ticket naming one Automerge id). ReportID and
+// Write use `omitempty` and are populated only for a "report" scope mint;
+// AutomergeID uses `omitempty` and is populated only for a "grid" scope mint -
+// each scope's identifying claim is entirely absent, not zero-valued, on every
+// other scope, so a decoder cannot mistake "no report"/"no grid id" for a zero
+// value.
 type syncAssertionClaims struct {
 	Scope       string `json:"scope"`
 	ReportID    int64  `json:"report_id,omitempty"`

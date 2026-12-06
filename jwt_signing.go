@@ -120,26 +120,36 @@ const (
 	jwtExpirationHours = 1
 )
 
+// previousKeyOverlap is how long after a rotation the previous signing key stays
+// trusted: one token lifetime, so a token signed before the rotation can reach
+// its own expiry.
+const previousKeyOverlap = jwtExpirationHours * time.Hour
+
+// rotatedAtHeader is the PEM header on the entry at pubKeyPrevPath that records,
+// in RFC 3339, when that key was rotated out. It is part of the same entry as the
+// key, so one write stores both.
+const rotatedAtHeader = "Rotated-At"
+
 // jwtAudience returns the JWT audience claim, overridable via ID1_JWT_AUDIENCE.
-// An empty/unset value falls back to the curatorium default, so curatorium is
+// An unset or blank value falls back to the curatorium default, so curatorium is
 // byte-for-byte unaffected. A dedicated instance (e.g. annot8r_id1) sets this to
 // stamp its own audience instead of curatorium-backend.
 func jwtAudience() string {
-	if v := os.Getenv("ID1_JWT_AUDIENCE"); v != "" {
+	if v := EnvUnlessBlank("ID1_JWT_AUDIENCE"); v != "" {
 		return v
 	}
 	return defaultJWTAudience
 }
 
 // jwtIssuer returns the JWT issuer claim, set via ID1_JWT_ISSUER. There is no
-// default: an unset value panics, since this claim identifies the instance
-// that minted the token and must match the backend's expectation exactly.
+// default: an unset or blank value panics, since this claim identifies the
+// instance that minted the token and must match the backend's expectation exactly.
 // This panic is process-level fail-fast, not per-request: main's startup
 // path resolves the issuer before the HTTP server starts listening, so a
 // missing ID1_JWT_ISSUER stops the process at boot rather than surfacing as
 // a 500 on the first request that needs to sign a token.
 func jwtIssuer() string {
-	v := os.Getenv("ID1_JWT_ISSUER")
+	v := EnvUnlessBlank("ID1_JWT_ISSUER")
 	if v == "" {
 		panic("ID1_JWT_ISSUER is required and has no default; set it to the issuer URL this instance mints JWTs with")
 	}
@@ -177,8 +187,8 @@ func GetOrCreateSigningKey(kvStore KeyValueStore) (string, *rsa.PrivateKey, erro
 	// 1. Prefer env vars populated from curatorium-secrets.
 	// This makes JWT keys survive an id1 pod restart without needing the KV
 	// store on persistent storage - the K8s Secret is the durable ground truth.
-	if envPEM := os.Getenv("ID1_JWT_PRIVATE_KEY"); envPEM != "" {
-		keyID := os.Getenv("ID1_JWT_KEY_ID")
+	if envPEM := EnvUnlessBlank("ID1_JWT_PRIVATE_KEY"); envPEM != "" {
+		keyID := EnvUnlessBlank("ID1_JWT_KEY_ID")
 		if keyID == "" {
 			return "", nil, fmt.Errorf("ID1_JWT_PRIVATE_KEY set but ID1_JWT_KEY_ID empty")
 		}
@@ -277,8 +287,8 @@ func GetOrCreateSigningKey(kvStore KeyValueStore) (string, *rsa.PrivateKey, erro
 // exactly that, because a warning claiming the key is lost sends an operator
 // hunting a failure that has not happened.
 //
-// An unset CURATORIUM_NAMESPACE never reaches here: CuratoriumNamespace panics,
-// and main resolves it at boot before the server starts listening.
+// An unset or blank CURATORIUM_NAMESPACE never reaches here: CuratoriumNamespace
+// panics, and main resolves it at boot before the server starts listening.
 func persistKeyToKubeSecret(privPEM []byte, keyID string) {
 	// The host daemon holds no Kubernetes Secret and has no namespace to name.
 	if HostDaemon() {
@@ -305,9 +315,10 @@ var secretWriter = storeKeyToKubeSecret
 var serviceAccountTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 
 // curatoriumNamespace returns the namespace this instance operates in, set via
-// CURATORIUM_NAMESPACE. There is no default: an unset value panics, exactly as
-// jwtIssuer does for ID1_JWT_ISSUER, because the namespace is a core Curatorium
-// value rather than an optional one and there is no useful id1 without it.
+// CURATORIUM_NAMESPACE. There is no default: an unset or blank value panics,
+// exactly as jwtIssuer does for ID1_JWT_ISSUER, because the namespace is a core
+// Curatorium value rather than an optional one and there is no useful id1 without
+// it.
 //
 // Guessing is the specific thing this prevents. The Role authorising the
 // signing-key PATCH is namespaced, so a guessed namespace addresses the write
@@ -321,7 +332,7 @@ var serviceAccountTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/tok
 // the pod's own metadata.namespace via the downward API, which is the namespace
 // the Role lives in by construction.
 func curatoriumNamespace() string {
-	v := os.Getenv("CURATORIUM_NAMESPACE")
+	v := EnvUnlessBlank("CURATORIUM_NAMESPACE")
 	if v == "" {
 		panic("CURATORIUM_NAMESPACE is required and has no default; set it to the namespace this instance operates in")
 	}
@@ -369,12 +380,7 @@ func storeKeyToKubeSecret(privPEM []byte, keyID string) error {
 		Timeout: 10 * time.Second,
 	}
 
-	apiHost := os.Getenv("KUBERNETES_SERVICE_HOST")
-	apiPort := os.Getenv("KUBERNETES_SERVICE_PORT")
-	if apiHost == "" || apiPort == "" {
-		apiHost = "kubernetes.default.svc"
-		apiPort = "443"
-	}
+	apiHost, apiPort := kubeAPIAddress()
 
 	privKeyB64 := base64.StdEncoding.EncodeToString(privPEM)
 	keyIDB64 := base64.StdEncoding.EncodeToString([]byte(keyID))
@@ -403,6 +409,16 @@ func storeKeyToKubeSecret(privPEM []byte, keyID string) error {
 	}
 
 	return nil
+}
+
+// kubeAPIAddress returns the API server's host and port as the kubelet declares
+// them, or the API server's in-cluster DNS name when either is unset or blank.
+func kubeAPIAddress() (host, port string) {
+	host, port = EnvUnlessBlank("KUBERNETES_SERVICE_HOST"), EnvUnlessBlank("KUBERNETES_SERVICE_PORT")
+	if host == "" || port == "" {
+		return "kubernetes.default.svc", "443"
+	}
+	return host, port
 }
 
 // parsePrivateKey parses a PEM-encoded RSA private key.
@@ -513,7 +529,7 @@ func ValidateRS256JWT(tokenStr string, kvStore KeyValueStore) (jwt.RegisteredCla
 // the ID1_JWT_PRIVATE_KEY env var, the in-memory cache, or the legacy KV store.
 func resolveSigningPublicKey(kvStore KeyValueStore) (*rsa.PublicKey, error) {
 	// 1. Env var (Shape B primary)
-	if envPEM := os.Getenv("ID1_JWT_PRIVATE_KEY"); envPEM != "" {
+	if envPEM := EnvUnlessBlank("ID1_JWT_PRIVATE_KEY"); envPEM != "" {
 		if privKey, err := parsePrivateKey([]byte(envPEM)); err == nil {
 			return &privKey.PublicKey, nil
 		}
@@ -548,16 +564,31 @@ func resolveSigningPublicKey(kvStore KeyValueStore) (*rsa.PublicKey, error) {
 	return rsaPubKey, nil
 }
 
-// resolvePreviousSigningPublicKey returns the previous signing public key that
-// rotateSigningKey leaves in the KV store for the one-hour rotation overlap, or
-// nil when there is none. getJWKS publishes the same key under the same rule:
-// absent, empty or unparseable means no previous key, never an error.
-func resolvePreviousSigningPublicKey(kvStore KeyValueStore) *rsa.PublicKey {
+// previousPublicKeyPEM returns the entry at pubKeyPrevPath while it is within
+// previousKeyOverlap of its rotatedAtHeader time, and nil otherwise. An absent,
+// empty or unparseable entry, or one whose rotation time is missing or
+// unreadable, means there is no previous key, never an error. This is the one
+// age check behind both verification and JWKS publication.
+func previousPublicKeyPEM(kvStore KeyValueStore) []byte {
 	prevPEM, err := kvStore.CmdGet(pubKeyPrevPath)
 	if err != nil || len(prevPEM) == 0 {
 		return nil
 	}
 	block, _ := pem.Decode(prevPEM)
+	if block == nil {
+		return nil
+	}
+	rotatedAt, err := time.Parse(time.RFC3339, block.Headers[rotatedAtHeader])
+	if err != nil || time.Since(rotatedAt) >= previousKeyOverlap {
+		return nil
+	}
+	return prevPEM
+}
+
+// resolvePreviousSigningPublicKey returns the previous signing public key that
+// previousPublicKeyPEM allows, or nil when there is none.
+func resolvePreviousSigningPublicKey(kvStore KeyValueStore) *rsa.PublicKey {
+	block, _ := pem.Decode(previousPublicKeyPEM(kvStore))
 	if block == nil {
 		return nil
 	}
@@ -573,8 +604,7 @@ func resolvePreviousSigningPublicKey(kvStore KeyValueStore) *rsa.PublicKey {
 }
 
 // resolveVerificationKeys returns the keys a token may verify under: id1's
-// current public key first, then the previous key while the rotation overlap
-// leaves one in the KV store. It is the set getJWKS publishes.
+// current public key first, then the previous key during the rotation overlap.
 func resolveVerificationKeys(kvStore KeyValueStore) (jwt.VerificationKeySet, error) {
 	current, err := resolveSigningPublicKey(kvStore)
 	if err != nil {
@@ -629,7 +659,10 @@ func ValidateRS256JWTID1Claims(tokenStr string, kvStore KeyValueStore) (id1Token
 
 // rotateSigningKey moves current key to _system/priv/jwt-signing-key-prev and
 // _system/pub/jwt-signing-key-prev, then generates a new current key.
-// Previous key remains in JWKS for 1-hour overlap to allow in-flight JWTs to validate.
+// The previous public key carries its rotation time and stays in JWKS and in
+// verification for previousKeyOverlap, so in-flight JWTs still validate. No
+// production code calls this function. It writes the KV store only, so a signing
+// key taken from ID1_JWT_PRIVATE_KEY or the in-memory cache keeps signing.
 func rotateSigningKey(kvStore KeyValueStore) error {
 	// Get current private key
 	privPEM, err := kvStore.CmdGet(privKeyPath)
@@ -643,11 +676,18 @@ func rotateSigningKey(kvStore KeyValueStore) error {
 		return fmt.Errorf("no existing public key to rotate")
 	}
 
+	// Stamp the outgoing public key with the time it is rotated out.
+	pubBlock, _ := pem.Decode(pubPEM)
+	if pubBlock == nil {
+		return fmt.Errorf("failed to decode existing public key PEM")
+	}
+	pubBlock.Headers = map[string]string{rotatedAtHeader: time.Now().UTC().Format(time.RFC3339)}
+
 	// Store current keys as previous
 	if err := kvStore.CmdSet(privKeyPrevPath, privPEM); err != nil {
 		return fmt.Errorf("failed to store previous private key: %w", err)
 	}
-	if err := kvStore.CmdSet(pubKeyPrevPath, pubPEM); err != nil {
+	if err := kvStore.CmdSet(pubKeyPrevPath, pem.EncodeToMemory(pubBlock)); err != nil {
 		return fmt.Errorf("failed to store previous public key: %w", err)
 	}
 
@@ -712,8 +752,8 @@ func getJWKS(kvStore KeyValueStore) ([]byte, error) {
 
 	// Prefer env-loaded private key (Shape B primary path): derive public JWK
 	// directly rather than looking it up in the (possibly empty) KV store.
-	if envPEM := os.Getenv("ID1_JWT_PRIVATE_KEY"); envPEM != "" {
-		keyID := os.Getenv("ID1_JWT_KEY_ID")
+	if envPEM := EnvUnlessBlank("ID1_JWT_PRIVATE_KEY"); envPEM != "" {
+		keyID := EnvUnlessBlank("ID1_JWT_KEY_ID")
 		if privKey, err := parsePrivateKey([]byte(envPEM)); err == nil && keyID != "" {
 			jwks.Keys = append(jwks.Keys, JWK{
 				Kty: "RSA",
@@ -753,8 +793,7 @@ func getJWKS(kvStore KeyValueStore) ([]byte, error) {
 	}
 
 	// Previous public key (for rotation overlap) always comes from KV.
-	prevPubPEM, err := kvStore.CmdGet(pubKeyPrevPath)
-	if err == nil && len(prevPubPEM) > 0 {
+	if prevPubPEM := previousPublicKeyPEM(kvStore); prevPubPEM != nil {
 		if jwk, err := pemToJWK(prevPubPEM); err == nil {
 			jwk.Use = "sig"
 			jwk.Alg = "RS256"

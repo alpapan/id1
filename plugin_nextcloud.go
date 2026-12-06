@@ -22,7 +22,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -188,8 +187,8 @@ const NcBootstrapGroup = "all_users"
 const NcDerivationKeyBytes = 32
 
 // NcEndpointsEnabled reports whether the two /internal/nc-* endpoints have
-// everything they need: a non-empty internal secret, and a derivation key that
-// decodes from hex to exactly NcDerivationKeyBytes. Both derive the user's
+// everything they need: an internal secret that is not blank, and a derivation
+// key that decodes from hex to exactly NcDerivationKeyBytes. Both derive the user's
 // password from derivationKeyHex and both refuse every caller when
 // internalSecret is empty, so registering them without a secret would turn every
 // Nextcloud file operation into a 401 with nothing at startup to say why.
@@ -204,7 +203,7 @@ const NcDerivationKeyBytes = 32
 // JWKS and the sovereign-key surface serving, which a Nextcloud
 // misconfiguration must not take down.
 func NcEndpointsEnabled(derivationKeyHex, internalSecret string) bool {
-	if derivationKeyHex == "" || internalSecret == "" {
+	if derivationKeyHex == "" || unlessBlank(internalSecret) == "" {
 		return false
 	}
 	decoded, err := hex.DecodeString(derivationKeyHex)
@@ -242,8 +241,8 @@ func NcPreviousDerivationKey(previousKeyHex string) ([]byte, bool) {
 // (see apps/id1/CLAUDE.md's extraction pattern), so moving the decision here
 // is what makes it reachable by the unit suite.
 //
-// previousKeyHex empty is the steady state and answers with a nil key and an
-// empty logLine, so the caller prints nothing. A previousKeyHex that
+// previousKeyHex unset or blank is the steady state and answers with a nil key
+// and an empty logLine, so the caller prints nothing. A previousKeyHex that
 // NcPreviousDerivationKey rejects (wrong length, not hex) answers with a nil
 // key and a non-empty logLine: an operator meant an overlap to exist and is
 // not getting one. A previousKeyHex that decodes but is byte-identical to
@@ -251,6 +250,7 @@ func NcPreviousDerivationKey(previousKeyHex string) ([]byte, bool) {
 // same way even though it decoded cleanly - compared in constant time because
 // both are secret key material. Anything else is armed.
 func NcPreviousKeyForFallback(previousKeyHex string, currentKey []byte) (previousKey []byte, logLine string) {
+	previousKeyHex = unlessBlank(previousKeyHex)
 	decoded, usable := NcPreviousDerivationKey(previousKeyHex)
 	if !usable {
 		if previousKeyHex == "" {
@@ -410,15 +410,28 @@ type ncProvisionLock struct {
 	refs int
 }
 
+// refusingTransport fails every request with err and sends nothing.
+type refusingTransport struct{ err error }
+
+func (t refusingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+	return nil, t.err
+}
+
 // httpClient is the HTTP client every request to Nextcloud goes through,
-// bounded by ncHTTPClientTimeout.
+// bounded by ncHTTPClientTimeout. When the mTLS transport cannot be built, every
+// request fails rather than going out through the default transport.
 func (c *NextcloudClient) httpClient() *http.Client {
 	client := &http.Client{Timeout: ncHTTPClientTimeout}
 	if c.Transport != nil {
 		client.Transport = c.Transport
 		return client
 	}
-	if transport, _ := BuildTLSTransport(); transport != nil {
+	if transport, err := BuildTLSTransport(); err != nil {
+		client.Transport = refusingTransport{err}
+	} else if transport != nil {
 		client.Transport = transport
 	}
 	return client
@@ -462,15 +475,15 @@ func (c *NextcloudClient) releaseProvisionLock(orcid string, lock *ncProvisionLo
 
 // NewNextcloudClient reads configuration from environment variables
 // (NEXTCLOUD_URL, NC_PROVISIONER_USER, NC_PROVISIONER_PASSWORD,
-// NC_PROVISIONER_READ_APP_PASSWORD). Returns a client with empty fields if
-// variables are unset; callers that require all fields must check for zero
-// values.
+// NC_PROVISIONER_READ_APP_PASSWORD). Returns a client with empty fields for
+// variables that are unset or blank; callers that require all fields must check
+// for zero values.
 func NewNextcloudClient() *NextcloudClient {
 	return &NextcloudClient{
-		URL:          os.Getenv("NEXTCLOUD_URL"),
-		Username:     os.Getenv("NC_PROVISIONER_USER"),
-		Password:     os.Getenv("NC_PROVISIONER_PASSWORD"),
-		ReadPassword: os.Getenv("NC_PROVISIONER_READ_APP_PASSWORD"),
+		URL:          EnvUnlessBlank("NEXTCLOUD_URL"),
+		Username:     EnvUnlessBlank("NC_PROVISIONER_USER"),
+		Password:     EnvUnlessBlank("NC_PROVISIONER_PASSWORD"),
+		ReadPassword: EnvUnlessBlank("NC_PROVISIONER_READ_APP_PASSWORD"),
 	}
 }
 
@@ -945,9 +958,9 @@ func (c *NextcloudClient) CheckProvisionerReadCredential(ctx context.Context) er
 // VerifyNcReadCredentialAtBoot decides what main.go_ does about the
 // provisioning account's READ app password at startup, and says so in a message
 // that never contains either credential. fatal is true when the process must
-// stop: the token is empty, NC_PROVISIONER_USER is empty (no request is sent
-// for an empty account name), or Nextcloud refused the token. Every other
-// outcome - an
+// stop: the token is empty, NC_PROVISIONER_USER or NEXTCLOUD_URL is empty (no
+// request is sent without an account name or an address), or Nextcloud refused
+// the token. Every other outcome - an
 // accepted token, Nextcloud not answering yet (the normal order on a first
 // start, because id1 comes up before Nextcloud), throttling, an unexpected
 // answer - is reported and startup continues.
@@ -961,6 +974,10 @@ func VerifyNcReadCredentialAtBoot(c *NextcloudClient) (fatal bool, message strin
 	if c.Username == "" {
 		return true, "NC_PROVISIONER_USER is empty; id1 will not start the Nextcloud endpoints without the provisioning account's name. " +
 			"Set it and apply it with `curatorium k3s secrets sync`, then restart id1 with `curatorium k3s lifecycle restart id1 --force-rollout`."
+	}
+	if c.URL == "" {
+		return true, "NEXTCLOUD_URL is empty; id1 will not start the Nextcloud endpoints without Nextcloud's address. " +
+			"Set it in id1's environment, then restart id1."
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), ncReadCredentialBootTimeout)
 	defer cancel()

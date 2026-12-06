@@ -65,6 +65,7 @@ func TestID1ServesJWKSInBothTLSModes(t *testing.T) {
 			"MTLS_ENABLED": "true",
 			"SSL_CERTFILE": certFile,
 			"SSL_KEYFILE":  keyFile,
+			"SSL_CA_CERTS": certFile,
 			"ENV":          "test",
 		})
 		// Self-signed server cert -> skip verification; client cert is optional

@@ -14,11 +14,12 @@ package id1
 //
 // Why this is a plain test and not an integration one. It reads source and
 // parses it; it neither compiles main.go_ nor starts a server, so it needs no
-// binary, no network and no build tag. That lets it run in the default
-// `go test ./...` and therefore in the pre-commit hook, which is where a new
-// route is actually added. main_integration_test.go remains the layer that
-// asserts runtime behaviour of individual routes; this one asserts the
-// inventory.
+// binary, no network and no build tag. The tests that walk this repository's
+// source are named TestWalker...: the pixi test tasks skip them, so neither the
+// default `test` task nor a pre-commit hook running it checks a new route
+// against the inventory. `pixi run test-walkers` does. main_integration_test.go
+// remains the layer that asserts runtime behaviour of individual routes; this
+// one asserts the inventory.
 //
 // The inventory is DERIVED by walking every non-test Go source file in the
 // package directory and parsing it, not read from a list of filenames: a route
@@ -79,8 +80,8 @@ var wantRoutes = map[string]exposure{
 	// The matchers are enumerated in config.py::_frontend_traefik_route_yaml:
 	// the exact paths /sync, /auth/sovereign/token, /auth/sovereign/register/begin,
 	// /auth/sovereign/register/commit, /auth/sovereign/devices, /auth/orcid,
-	// /auth/orcid/callback, /auth/orcid/exchange, /auth/refresh, /auth/sync_ticket
-	// and /pub/jwks.json, and PathPrefix /nextcloud/remote.php/dav. There is no
+	// /auth/orcid/callback, /auth/orcid/exchange, /auth/refresh and
+	// /pub/jwks.json, and PathPrefix /nextcloud/remote.php/dav. There is no
 	// /auth/* sweep, which is why the two build-tagged mints below are not
 	// public despite sitting under /auth/, and only the WebDAV subpath of the
 	// Nextcloud proxy is reachable rather than the whole prefix.
@@ -88,7 +89,6 @@ var wantRoutes = map[string]exposure{
 	"/auth/orcid/callback":            exposurePublic,
 	"/auth/orcid/exchange":            exposurePublic,
 	"/auth/refresh":                   exposurePublic,
-	"/auth/sync_ticket":               exposurePublic,
 	"/auth/sovereign/token":           exposurePublic,
 	"/auth/sovereign/register/begin":  exposurePublic,
 	"/auth/sovereign/register/commit": exposurePublic,

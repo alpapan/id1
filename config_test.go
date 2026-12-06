@@ -80,6 +80,18 @@ func TestResolveConfig(t *testing.T) {
 			wantPort:   "8080",
 			wantDBPath: "/mnt/id1db",
 		},
+		{
+			name:       "blank values count as unset",
+			env:        map[string]string{"PORT": "  ", "DBPATH": "  ", "NEXTCLOUD_URL": "  ", "BIND_ADDR": "  "},
+			wantPort:   "8080",
+			wantDBPath: "/mnt/id1db",
+		},
+		{
+			name:       "a blank PORT leaves a numeric ID1_AUTH_PORT in charge",
+			env:        map[string]string{"PORT": " \t", "ID1_AUTH_PORT": "8090"},
+			wantPort:   "8090",
+			wantDBPath: "/mnt/id1db",
+		},
 	}
 
 	for _, tt := range tests {

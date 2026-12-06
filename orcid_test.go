@@ -30,7 +30,7 @@ import (
 
 // CRITICAL: Read frontend port from environment variable (set by .env.test)
 func getFrontendURL() string {
-	port := os.Getenv("HTTP_FRONTEND_PORT")
+	port := EnvUnlessBlank("HTTP_FRONTEND_PORT")
 	if port == "" {
 		panic("HTTP_FRONTEND_PORT env var not set - ensure .env.test is loaded before running Go tests")
 	}
@@ -772,9 +772,10 @@ func TestOrcidCallbackIssuingJWT(t *testing.T) {
 	}
 }
 
-// TestOrcidCallbackIssuingJWTWithoutFrontendURL verifies that HandleCallback
-// returns JWT as JSON when no frontend URL is configured.
-func TestOrcidCallbackIssuingJWTWithoutFrontendURL(t *testing.T) {
+// TestOrcidCallbackWithoutRedirectTargetReturnsNoToken verifies that
+// HandleCallback refuses, and puts no JWT in the answer, when it holds neither a
+// stored redirect target nor a frontend URL.
+func TestOrcidCallbackWithoutRedirectTargetReturnsNoToken(t *testing.T) {
 	// Setup: Initialize real KV store
 	tmpDir := t.TempDir()
 	originalDbpath := dbpath
@@ -782,7 +783,7 @@ func TestOrcidCallbackIssuingJWTWithoutFrontendURL(t *testing.T) {
 	t.Cleanup(func() { dbpath = originalDbpath })
 	kv := ID1KeyValueStore{}
 
-	_, privKey, err := GetOrCreateSigningKey(kv)
+	_, _, err := GetOrCreateSigningKey(kv)
 	if err != nil {
 		t.Fatalf("Failed to initialize signing key: %v", err)
 	}
@@ -810,46 +811,11 @@ func TestOrcidCallbackIssuingJWTWithoutFrontendURL(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.HandleCallback(rec, withBinding(req))
 
-	// Verify: HTTP 200 OK (not redirect)
-	if rec.Code != http.StatusOK {
-		t.Errorf("Expected 200 OK when no frontend URL, got %d: %s", rec.Code, rec.Body.String())
-		return
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("expected 500 with no redirect target, got %d", rec.Code)
 	}
-
-	// Verify: Content-Type is application/json
-	if rec.Header().Get("Content-Type") != "application/json" {
-		t.Errorf("Expected Content-Type application/json, got: %s", rec.Header().Get("Content-Type"))
-	}
-
-	// Parse JSON response
-	var response map[string]string
-	err = json.Unmarshal(rec.Body.Bytes(), &response)
-	if err != nil {
-		t.Fatalf("Response should be valid JSON: %v", err)
-	}
-
-	jwtString, ok := response["token"]
-	if !ok {
-		t.Fatal("Response JSON should contain 'token' field")
-	}
-	if jwtString == "" {
-		t.Fatal("JWT token should not be empty")
-	}
-
-	// Verify: JWT is valid and signed correctly
-	token, err := jwt.ParseWithClaims(jwtString, &jwt.RegisteredClaims{}, func(token *jwt.Token) (interface{}, error) {
-		if token.Method != jwt.SigningMethodRS256 {
-			t.Errorf("Expected RS256 signing method")
-		}
-		return &privKey.PublicKey, nil
-	})
-	if err != nil {
-		t.Fatalf("JWT should parse successfully: %v", err)
-	}
-
-	claims := token.Claims.(*jwt.RegisteredClaims)
-	if claims.Subject != "0000-0002-5678-9012" {
-		t.Errorf("Expected subject to be ORCID iD, got: %s", claims.Subject)
+	if strings.Contains(rec.Body.String(), "token") || rec.Header().Get("Location") != "" {
+		t.Errorf("SECURITY: no token or redirect may be answered, got body %q, Location %q", rec.Body.String(), rec.Header().Get("Location"))
 	}
 }
 
@@ -1128,13 +1094,36 @@ func TestOrcidCallbackValidationBeforeJWT(t *testing.T) {
 	}
 }
 
-// Test: HandleBegin stores redirect_uri from query param.
-// Uses a test-only URI (no real port) since frontendURL validation is disabled (empty frontendURL).
-func TestHandleBegin_StoresRedirectURI(t *testing.T) {
+// A handler holding no frontend URL has no origin to compare against, so it
+// stores no absolute loopback redirect_uri.
+func TestHandleBegin_WithoutFrontendURLStoresNoCallerTarget(t *testing.T) {
 	originalDbpath := dbpath
 	dbpath = t.TempDir()
 	t.Cleanup(func() { dbpath = originalDbpath })
 	h := newTestOrcidHandler("", "")
+
+	req := httptest.NewRequest(http.MethodGet, "/auth/orcid?redirect_uri=http://localhost:1/steal", nil)
+	w := httptest.NewRecorder()
+	h.HandleBegin(w, req)
+
+	if w.Code != http.StatusFound {
+		t.Fatalf("expected 302, got %d", w.Code)
+	}
+	entry, ok := readState(t, stateFromRedirect(t, w.Header().Get("Location")))
+	if !ok {
+		t.Fatal("no state entry found in KV store")
+	}
+	if entry.redirectURI != "" {
+		t.Errorf("SECURITY: expected no redirect target, got %q", entry.redirectURI)
+	}
+}
+
+// Test: HandleBegin stores a redirect_uri on the frontend URL's origin.
+func TestHandleBegin_StoresRedirectURI(t *testing.T) {
+	originalDbpath := dbpath
+	dbpath = t.TempDir()
+	t.Cleanup(func() { dbpath = originalDbpath })
+	h := newTestOrcidHandler("", getFrontendURL())
 	testRedirect := getFrontendURL() + "/auth/callback"
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/orcid?redirect_uri="+testRedirect, nil)

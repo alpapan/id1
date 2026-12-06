@@ -13,6 +13,8 @@
 # Pixi sources this script before it applies each manifest's activation table, and every pixi
 # manifest in this repository expands the variable exported below. Change the path here; the
 # manifests carry a pointer to this file and never the path itself.
+# A blank (empty or whitespace-only) value counts as unset.
+case "${HOME-}" in *[![:space:]]*) ;; *) unset HOME ;; esac
 if [ -z "${HOME:-}" ]; then
   echo "REFUSING: HOME must be set for the pycache redirect" >&2
   exit 1

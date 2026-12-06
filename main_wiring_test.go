@@ -195,6 +195,33 @@ func TestMainWrapsTheServerHandlerWithLimitBody(t *testing.T) {
 	}
 }
 
+// A setting main.go_ reads raw, or loads from .env with godotenv.Load, would
+// count a blank value as set. main.go_ is outside the compiled package, so its
+// reads are checked in its source.
+func TestMainReadsSettingsThroughTheBlankAwareHelpers(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go_", nil, 0)
+	if err != nil {
+		t.Fatalf("parsing main.go_: %v", err)
+	}
+	calls := map[string]int{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			calls[types.ExprString(call.Fun)]++
+		}
+		return true
+	})
+	for _, raw := range []string{"os.Getenv", "os.LookupEnv", "godotenv.Load"} {
+		if calls[raw] != 0 {
+			t.Errorf("main.go_ calls %s %d times; a blank value must count as unset", raw, calls[raw])
+		}
+	}
+	for _, helper := range []string{"id1.EnvUnlessBlank", "id1.ApplyDotEnv"} {
+		if calls[helper] == 0 {
+			t.Errorf("main.go_ never calls %s", helper)
+		}
+	}
+}
+
 func TestIngressBodyLimitKeysAreRegisteredInMain(t *testing.T) {
 	wiring := readMainWiring(t, "main.go_")
 	if len(wiring.handlePatterns) < 5 {

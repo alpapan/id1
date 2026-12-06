@@ -8,7 +8,7 @@
 - Traefik routes these to id1 by exact path (`Config._frontend_traefik_route_yaml`):
   - `/auth/sovereign/token`, `/auth/sovereign/register/begin`, `/auth/sovereign/register/commit`, `/auth/sovereign/devices`
   - `/auth/orcid`, `/auth/orcid/callback`, `/auth/orcid/exchange` (the browser redeems the one-time login code the callback redirect carries for the JWT)
-  - `/auth/refresh`, `/auth/sync_ticket`, `/pub/jwks.json`, `/sync`
+  - `/auth/refresh`, `/pub/jwks.json`, `/sync`
   - plus the `/nextcloud/remote.php/dav` prefix
 - `/internal/*` is not on that list: reachable only in-cluster. Everything else is ClusterIP-internal.
 - CORS: `Access-Control-Allow-Origin` is sent only when the request's `Origin` equals the pod variable `CURATORIUM_BROWSER_ORIGIN` exactly.
@@ -19,6 +19,9 @@
   - The KV socket checks authentication first: an unauthenticated KV upgrade gets 401 with the challenge, or 404, before the origin check.
   - `/sync` checks the origin before it reads the ticket.
 - Message caps: a KV WebSocket message larger than `KVBodyLimitBytes` closes the connection; so does a client message larger than `KVBodyLimitBytes` on `/sync` (`SetReadLimit` in `sync_proxy.go`; the backend-to-client direction is not capped).
+- Required settings with no default (blank counts as unset):
+  - With both `ORCID_CLIENT_ID` and `ORCID_CLIENT_SECRET` set, id1 refuses to start unless `ORCID_ISSUER_URL`, `ORCID_REDIRECT_URL` and `FRONTEND_URL` (an absolute http or https URL) are set (`ConfiguredOrcidHandler`). Without both, `/auth/orcid*` is not registered.
+  - With `MTLS_ENABLED=true`, id1 refuses to start without `SSL_CA_CERTS` (`BuildTLSConfig`, `BuildTLSTransport`).
 - Request body caps (`IngressBodyLimits` and `LimitBody` in `limits.go`, wired in `main.go_`):
   - Every request: 64 KiB (`DefaultBodyLimitBytes`). Key/value route `/{key...}`: 10 MiB (`KVBodyLimitBytes`). `/nextcloud` WebDAV proxy: no cap (`BodyUncapped`).
   - A request that declares a length over its cap gets 413 before any handler runs.

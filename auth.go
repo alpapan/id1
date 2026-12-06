@@ -33,7 +33,7 @@ func auth(id string, cmd Command, internalSecretHeader string) bool {
 }
 
 // validInternalSecret reports whether header matches the server's configured
-// ID1_INTERNAL_SECRET. An unset (or empty) server-side secret never matches -
+// ID1_INTERNAL_SECRET. An unset or blank server-side secret never matches -
 // not even against an empty header - so a misconfigured deployment fails
 // closed (the bootstrap is refused) rather than degrading to an
 // unauthenticated-allow. The comparison is constant-time to avoid leaking the
@@ -43,11 +43,11 @@ func validInternalSecret(header string) bool {
 }
 
 // secretMatches reports whether a presented header value equals a configured
-// shared secret, in constant time. An empty configured secret or an empty
+// shared secret, in constant time. A blank configured secret or an empty
 // header never matches: a deployment that did not provision the secret refuses
 // every caller instead of accepting every caller.
 func secretMatches(header, secret string) bool {
-	if secret == "" || header == "" {
+	if unlessBlank(secret) == "" || header == "" {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(header), []byte(secret)) == 1
@@ -60,8 +60,9 @@ func idExists(id string) bool {
 	}
 	defer root.Close()
 
-	// Singular service-identity path: {id}/pub/key (bootstrapped via the
-	// anonymous POST exemption below, read as a fallback by HandleSovereignToken).
+	// Singular service-identity path: {id}/pub/key (written by the new-id
+	// bootstrap in auth, which requires the internal secret; read as a fallback
+	// by HandleSovereignToken).
 	singularRel := id + "/pub/key"
 	if pathIsSymlinkFree(root, singularRel) {
 		if info, err := root.Stat(singularRel); err == nil && !info.IsDir() {
