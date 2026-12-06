@@ -1206,32 +1206,6 @@ func captureLog(t *testing.T) func() string {
 	return buf.String
 }
 
-// captureStdout redirects os.Stdout for the duration of a test - some of this
-// file's error logging goes through fmt.Printf rather than the log package,
-// so captureLog cannot see it. The returned func restores os.Stdout and
-// returns everything written since the call; it is single-shot, call it once
-// after the code under test has run.
-func captureStdout(t *testing.T) func() string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	previous := os.Stdout
-	os.Stdout = w
-	done := make(chan string, 1)
-	go func() {
-		var buf strings.Builder
-		_, _ = io.Copy(&buf, r)
-		done <- buf.String()
-	}()
-	return func() string {
-		os.Stdout = previous
-		require.NoError(t, w.Close())
-		out := <-done
-		require.NoError(t, r.Close())
-		return out
-	}
-}
-
 // ncLogInjectionCase names one handler whose default failure branch logs a
 // formatOCSError-wrapped error with %v, plus the OCS statuscode that reaches
 // that branch for it (any code neither of a handler's own special-cased
@@ -1319,14 +1293,15 @@ func TestHandleNcProvisionAndHandleNcToken_LogNextcloudErrorMessageOnOneLine(t *
 			defer srv.Close()
 
 			handler := tc.newHandler(srv.URL)
-			stop := captureStdout(t)
+			output := captureLog(t)
 
 			rr := httptest.NewRecorder()
 			handler.ServeHTTP(rr, tc.newRequest())
 
-			output := stop()
-			lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
-			assert.Len(t, lines, 1, "an embedded newline in Nextcloud's message must not forge a second log line: got %q", output)
+			logged := output()
+			require.NotEmpty(t, logged, "the failure branch must write its log line to the standard logger")
+			lines := strings.Split(strings.TrimRight(logged, "\n"), "\n")
+			assert.Len(t, lines, 1, "an embedded newline in Nextcloud's message must not forge a second log line: got %q", logged)
 		})
 	}
 }
@@ -1873,6 +1848,51 @@ func TestHandleNcProvision_NextcloudDownReturns502(t *testing.T) {
 	handler.ServeHTTP(rr, req)
 
 	assert.Equal(t, http.StatusBadGateway, rr.Code)
+}
+
+// OCS 101 has more than one cause, and only Nextcloud's own message tells them
+// apart. A message saying files already exist for the user is a lasting refusal
+// (a leftover home with no account), answered 409 with its own code so the
+// caller does not treat it as an outage. Any other 101 stays a 502.
+func TestHandleNcProvision_Ocs101AnswersByCause(t *testing.T) {
+	cases := []struct {
+		name       string
+		message    string
+		wantStatus int
+		wantBody   string
+	}{
+		{
+			name:       "leftover-home",
+			message:    "Login is invalid because files already exist for this user",
+			wantStatus: http.StatusConflict,
+			wantBody:   `{"error":"nextcloud_home_directory_exists"}`,
+		},
+		{
+			name:       "invalid-input",
+			message:    "Invalid input",
+			wantStatus: http.StatusBadGateway,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"ocs":{"meta":{"statuscode":101,"status":"failure","message":%q},"data":null}}`, tc.message)
+			}))
+			defer srv.Close()
+
+			handler := HandleNcProvision(&NextcloudClient{URL: srv.URL, Username: ncProvisionerTestUser, Password: "secret"}, []byte("test-key"), "internal-secret", 2*time.Second)
+			req := httptest.NewRequest("POST", "/internal/nc-provision?orcid=0000-0000-0000-0108", nil)
+			req.Header.Set("X-ID1-Internal-Secret", "internal-secret")
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+
+			assert.Equal(t, tc.wantStatus, rr.Code)
+			if tc.wantBody != "" {
+				assert.JSONEq(t, tc.wantBody, rr.Body.String())
+			}
+		})
+	}
 }
 
 func TestHandleNcProvision_BoundsItselfWithItsOwnTimeout(t *testing.T) {

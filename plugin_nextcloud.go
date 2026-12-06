@@ -543,6 +543,11 @@ func (c *NextcloudClient) EnsureUserExists(ctx context.Context, orcid, password 
 		return nil
 	case 997:
 		return c.refuseProvisionerPassword("OCS 997")
+	case 101:
+		if isNcHomeDirectoryExists(ocsResult.OCS.Meta.Message) {
+			return fmt.Errorf("%w: %w", ErrNcHomeDirectoryExists, formatOCSError("/cloud/users", ocsResult.OCS.Meta.Statuscode, ocsResult.OCS.Meta.Message, ocsProvisioningHints))
+		}
+		return formatOCSError("/cloud/users", ocsResult.OCS.Meta.Statuscode, ocsResult.OCS.Meta.Message, ocsProvisioningHints)
 	case 104:
 		return fmt.Errorf("%w; the group %q must exist before id1 creates an account, and the Nextcloud start-up hook creates it on every boot", formatOCSError("/cloud/users", ocsResult.OCS.Meta.Statuscode, ocsResult.OCS.Meta.Message, ocsProvisioningHints), NcBootstrapGroup)
 	default:
@@ -807,6 +812,26 @@ var ErrNcReadCredentialRefused = errors.New("nextcloud refused the provisioning 
 // password is an operator action (ncProvisionerPasswordRemedy); nothing in id1
 // can repair it.
 var ErrNcProvisionerPasswordRefused = errors.New("nextcloud refused the provisioning account's login password")
+
+// ErrNcHomeDirectoryExists reports that Nextcloud refused to create an account
+// because a home directory for that userid already exists with no account
+// behind it (OCS 101, "Login is invalid because files already exist for this
+// user"). Repeating the request gets the same answer until an administrator
+// removes or adopts the leftover home. EnsureUserExists returns it, and
+// HandleNcProvision answers it 409 {"error":"nextcloud_home_directory_exists"}.
+var ErrNcHomeDirectoryExists = errors.New("nextcloud refused to create the account because a home directory already exists for it")
+
+// ncHomeDirectoryExistsText is the part of Nextcloud's own OCS 101 message that
+// tells a leftover home from the other causes of 101 (a bad userid or password,
+// a concurrent create). The text is Nextcloud's English message, matched
+// case-insensitively; no other field of the answer distinguishes the causes.
+const ncHomeDirectoryExistsText = "files already exist for this user"
+
+// isNcHomeDirectoryExists reports whether an OCS 101 message names a leftover
+// home directory.
+func isNcHomeDirectoryExists(message string) bool {
+	return strings.Contains(strings.ToLower(message), ncHomeDirectoryExistsText)
+}
 
 // ncProvisionerPasswordRemedy is the operator action that restores a refused or
 // empty login password of the provisioning account.
@@ -1252,7 +1277,7 @@ func answerNcTokenFailure(w http.ResponseWriter, step, orcid string, err error) 
 		// nothing has gone wrong with Nextcloud, so say nothing rather
 		// than log a false outage on every abandoned request.
 	default:
-		fmt.Printf("nc-token: %s failed for %s: %v\n", step, orcid, err)
+		log.Printf("nc-token: %s failed for %s: %v", step, orcid, err)
 		http.Error(w, "nextcloud unavailable", http.StatusBadGateway)
 	}
 }
@@ -1437,6 +1462,13 @@ func HandleNcToken(nc *NextcloudClient, derivationKey []byte, internalSecret str
 // id1's configuration, so it is not one of the 502, 503 and 504 statuses a
 // caller retries.
 //
+// When Nextcloud refuses to create the account because a home directory for the
+// userid already exists with no account behind it (OCS 101 with its
+// "files already exist for this user" message), the handler answers 409
+// {"error":"nextcloud_home_directory_exists"}. A repeat gets the same answer
+// until an administrator removes or adopts the leftover home, so it is not one
+// of the statuses a caller retries either.
+//
 // Account creation is slow, so this handler carries a far wider budget than
 // minting. id1 registers no server-side ReadTimeout or WriteTimeout, so the
 // handler bounds itself with timeout rather than relying on the caller's
@@ -1503,6 +1535,16 @@ func HandleNcProvision(nc *NextcloudClient, derivationKey []byte, internalSecret
 				fmt.Fprint(w, `{"error":"nextcloud_provisioner_password_refused"}`)
 				return
 			}
+			if errors.Is(err, ErrNcHomeDirectoryExists) {
+				// A lasting refusal: a home directory exists for this userid
+				// with no account behind it, so a repeat gets the same answer.
+				// 409, not one of the 502, 503 and 504 statuses a caller retries.
+				log.Printf("nc-provision: Nextcloud refused to create the account for %s because a home directory already exists for it; an administrator must remove or adopt the leftover home: %v", orcid, err)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				fmt.Fprint(w, `{"error":"nextcloud_home_directory_exists"}`)
+				return
+			}
 			if errors.Is(err, context.DeadlineExceeded) {
 				http.Error(w, "nextcloud timeout", http.StatusGatewayTimeout)
 				return
@@ -1521,7 +1563,7 @@ func HandleNcProvision(nc *NextcloudClient, derivationKey []byte, internalSecret
 				http.Error(w, "nextcloud rate limited", http.StatusServiceUnavailable)
 				return
 			}
-			fmt.Printf("nc-provision: EnsureUserExists failed for %s: %v\n", orcid, err)
+			log.Printf("nc-provision: EnsureUserExists failed for %s: %v", orcid, err)
 			http.Error(w, "nextcloud unavailable", http.StatusBadGateway)
 			return
 		}
