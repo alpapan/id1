@@ -23,7 +23,7 @@ func withPurgeTestStore(t *testing.T) {
 	t.Setenv("ID1_INTERNAL_SECRET", purgeTestSecret)
 }
 
-// purgeSeedAccount stores the three record kinds an account holds in id1:
+// purgeSeedAccount stores the three record types an account holds in id1:
 // the account key, one device key and the private salt.
 func purgeSeedAccount(t *testing.T, id string) {
 	t.Helper()

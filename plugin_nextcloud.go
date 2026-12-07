@@ -671,7 +671,7 @@ func (c *NextcloudClient) MintAppToken(ctx context.Context, orcid, userPassword,
 		return "", fmt.Errorf("apppassword not in response")
 	}
 	// This user's mint succeeded, so whatever refusals preceded it were the
-	// ordinary first-login kind. Only their own streak is cleared: another
+	// ordinary first-login type. Only their own streak is cleared: another
 	// user's success says nothing about a user whose password has diverged.
 	c.clearRejectionStreak(orcid)
 	return token, nil
