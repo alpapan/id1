@@ -365,7 +365,7 @@ func TestHandleSovereignToken_PrefersMultiDevicePath(t *testing.T) {
 }
 
 // TestSovereignToken_StampsSovereignAMR verifies the machine/service mint path
-// stamps amr=["sovereign"], so the backend never auto-provisions a new user row
+// stamps amr=["sovereign"], so the starlette never auto-provisions a new user row
 // from a self-minted sovereign token.
 func TestSovereignToken_StampsSovereignAMR(t *testing.T) {
 	dbpath = t.TempDir()

@@ -167,7 +167,7 @@ func HandleSovereignToken(kvStore KeyValueStore) http.HandlerFunc {
 		// only namespaces that caller's own buckets - confined to their own sub-space,
 		// never cross-tenant.
 		// amr=["sovereign"] marks a key-signature mint, not an ORCID login. The
-		// backend never auto-provisions a new user row from a
+		// starlette never auto-provisions a new user row from a
 		// sovereign token - only from a real ORCID login.
 		jwtToken, err := signJWTWithAuthTime(req.ID, req.DeviceId, []string{"sovereign"}, privKey, keyID, time.Now())
 		if err != nil {

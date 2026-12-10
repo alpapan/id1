@@ -33,7 +33,7 @@
 ```
 Internet -> cloudflared -> Traefik (TLS-terminating IngressRoute) -> id1-router:8080
                                                                    v (JWKS, /internal/nc-*)
-                                                               curatorium-backend:8000 (internal)
+                                                               curatorium-starlette:8000 (internal)
                                                                    v
                                                                 postgres:5432 (internal)
 ```
@@ -43,7 +43,7 @@ Internet -> cloudflared -> Traefik (TLS-terminating IngressRoute) -> id1-router:
 - Upstream scheme is `http`, or `https` when `MTLS_ENABLED=true`. The `/sync` route then uses the `id1-insecure` `ServersTransport`; the routes that carry `/nextcloud/remote.php/dav` (`frontend-auth-to-id1`, `machine-host-to-nextcloud` and, on the Nextcloud client hostname, `nextcloud-host-to-id1`) use `id1-proxy-transport`, which presents Traefik's client certificate `traefik-id1-proxy-client` and verifies id1's certificate.
 - Rendered by `Config._frontend_traefik_route_yaml`, `Config._machine_host_traefik_route_yaml` and `Config._nextcloud_host_traefik_route_yaml` into `apps/backend/k8/templates/0-traefik-passthrough.yaml.template` (its header documents the TLS secret and the matchers); plain TLS-terminating `IngressRoute`s despite the name, no `IngressRouteTCP`.
 - The JWKS read is unauthenticated (internal ClusterIP); Starlette validates the browser's user JWT against it.
-- The backend's calls to `/internal/nc-token` and `/internal/nc-provision` carry the `X-ID1-Internal-Secret` header, which must equal id1's `ID1_INTERNAL_SECRET`.
+- The starlette's calls to `/internal/nc-token` and `/internal/nc-provision` carry the `X-ID1-Internal-Secret` header, which must equal id1's `ID1_INTERNAL_SECRET`.
 
 ### The `/nextcloud` proxy and the caller address
 
@@ -91,7 +91,7 @@ id1's `/internal/nc-token` and `/internal/nc-provision` calls to Nextcloud use `
   - The Dockerfile's build stage copies it in (`COPY main.go_ /go/src/cmd/main.go`) and compiles it as a separate `id1-main` module. It is never part of the on-disk `id1` package, so `go test ./...` never compiles it.
   - Logic placed there is unreachable by the test suite: extract it into the `id1` package as an exported function and call it from `main.go_` (pattern: `id1.IsDevOrTestEnv(env string) bool` in `jwt_signing.go`, tested in `jwt_signing_test.go`).
 - Config resolution is `ResolveConfig(getenv)` in `config.go` (`PORT`, then `ID1_AUTH_PORT`, then 8080; `DBPATH`, then `/mnt/id1db` (pod)), unit-tested in `config_test.go`.
-- `HandleJWKS()` (in `jwt_signing.go`) serves traffic only once registered for `/pub/jwks.json` in `main.go_`. The backend middleware validates RS256 tokens against `http://id1-router:8080/pub/jwks.json` (`https` when `MTLS_ENABLED=true`).
+- `HandleJWKS()` (in `jwt_signing.go`) serves traffic only once registered for `/pub/jwks.json` in `main.go_`. The starlette middleware validates RS256 tokens against `http://id1-router:8080/pub/jwks.json` (`https` when `MTLS_ENABLED=true`).
 
 ## Commits
 

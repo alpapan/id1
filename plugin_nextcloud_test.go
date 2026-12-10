@@ -479,7 +479,7 @@ func TestHandleNcToken_RejectsNonGet(t *testing.T) {
 // Nextcloud records a login to an account that does not exist as a failed
 // login against the caller's address, and id1 is one address for every user.
 // So for an account Nextcloud reports missing, HandleNcToken answers 409
-// nextcloud_credentials_rejected - the code the backend provisions on -
+// nextcloud_credentials_rejected - the code the starlette provisions on -
 // without attempting a single login as the user, even with a previous
 // derivation key armed.
 func TestHandleNcToken_MissingAccountIsNeverLoggedInAs(t *testing.T) {
@@ -601,7 +601,7 @@ func TestHandleNcToken_FallsBackToThePreviousDerivationKey(t *testing.T) {
 // every new user for the duration of a rotation.
 // An existing account whose password matches NEITHER key is not something
 // provisioning can repair: its password has diverged from every key id1 holds.
-// Exhausting the keys answers nextcloud_password_rejected, the code the backend
+// Exhausting the keys answers nextcloud_password_rejected, the code the starlette
 // never provisions on, after exactly one attempt per key.
 func TestHandleNcToken_ReturnsConflictWhenNoKeyAuthenticates(t *testing.T) {
 	var attempts int32
@@ -724,7 +724,7 @@ func TestHandleNcToken_ThrottledExistenceReadReturns503WithoutALogin(t *testing.
 // when the calling account has no rights over the target user - here, the
 // provisioning account has lost its admin group. That is a fault in id1's own
 // configuration, never evidence the account is missing: answering 409
-// nextcloud_credentials_rejected would make the backend try to create an
+// nextcloud_credentials_rejected would make the starlette try to create an
 // account that may already exist.
 func TestHandleNcToken_ProvisionerWithoutRightsIsNotAMissingAccount(t *testing.T) {
 	var logins int32
@@ -1372,7 +1372,7 @@ func rejectingNextcloud(t *testing.T) (client *NextcloudClient, setSucceeding fu
 }
 
 // The single most common case in the whole system: a brand-new user logs in,
-// their account does not exist yet, the mint is refused once, the backend
+// their account does not exist yet, the mint is refused once, the starlette
 // provisions and the next mint succeeds. That must leave no trace in the log,
 // or every new user looks like a broken deployment.
 func TestMintAppToken_DoesNotLogTheExpectedFirstLoginRejection(t *testing.T) {
@@ -1518,7 +1518,7 @@ func TestMintAppToken_DoesNotAlertWhenSeveralNewUsersEachFailOnce(t *testing.T) 
 }
 
 // The 409-vs-502 boundary from the other side: an OCS code that is not one of
-// the credential-rejection shapes must NOT become the sentinel, or the backend
+// the credential-rejection shapes must NOT become the sentinel, or the starlette
 // would provision-and-retry against an unrelated failure.
 func TestMintAppToken_AnUnrelatedOCSCodeIsNotACredentialsRejection(t *testing.T) {
 	for _, code := range []int{101, 999} {

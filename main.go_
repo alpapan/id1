@@ -216,7 +216,7 @@ func main() {
 		http.HandleFunc("/internal/sovereign/register", id1.HandleInternalRegisterKey())
 		fmt.Println("Registered /internal/sovereign/register trusted key-registration endpoint (mTLS)")
 		// The removal counterpart, behind the same gate: an account purge in a
-		// curatorium backend removes that curatorium's device key for the user.
+		// curatorium starlette removes that curatorium's device key for the user.
 		http.HandleFunc("/internal/sovereign/deregister", id1.HandleInternalDeregisterKey())
 		fmt.Println("Registered /internal/sovereign/deregister trusted key-removal endpoint (mTLS)")
 	} else {
@@ -262,7 +262,7 @@ func main() {
 	// the route nor the handler.
 	id1.RegisterTestMintRoutes(http.DefaultServeMux, id1KVStore)
 
-	// Internal report-scoped sync-ticket mint: the backend calls this once it has
+	// Internal report-scoped sync-ticket mint: the starlette calls this once it has
 	// evaluated fn_user_can_write_report for a specific report, to mint a ticket
 	// carrying the report scope and the write verdict (same X-ID1-Internal-Secret
 	// gate as /internal/nc-token above). Never on the Traefik public route list -
@@ -274,7 +274,7 @@ func main() {
 		fmt.Println("ID1_INTERNAL_SECRET not set; /internal/sync_ticket endpoint disabled")
 	}
 
-	// Internal account purge: the backend calls this while purging a removed
+	// Internal account purge: the starlette calls this while purging a removed
 	// researcher's account, to delete the whole {orcid} record (account key,
 	// device keys, salt). Same X-ID1-Internal-Secret gate as /internal/sync_ticket
 	// above. Never on the Traefik public route list - reachable only in-cluster.

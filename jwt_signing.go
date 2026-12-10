@@ -34,7 +34,7 @@ import (
 
 // bootID is the per-process identifier minted at package init and embedded
 // as the id1_boot_id claim in every JWT issued by signJWT(). It lets
-// curatorium-backend distinguish "same id1 pod continuing" (kid unchanged,
+// curatorium-starlette distinguish "same id1 pod continuing" (kid unchanged,
 // bootID unchanged) from "id1 pod restarted with persisted key" (kid
 // unchanged but bootID differs). The Apollo user-provisioning bridge uses
 // this signal to re-sync the user's role on every pod restart without
@@ -445,7 +445,7 @@ type id1TokenClaims struct {
 	// AMR is the authentication method reference: the mint-path provenance of
 	// this token. ["orcid"] marks a real ORCID login; ["test"], ["demo"] and
 	// ["sovereign"] mark the test-helper, demo and machine/service mint paths.
-	// curatorium-backend reads this to decide whether a token may auto-provision
+	// curatorium-starlette reads this to decide whether a token may auto-provision
 	// a brand-new user row (only a real login may).
 	AMR []string `json:"amr,omitempty"`
 	jwt.RegisteredClaims
@@ -453,7 +453,7 @@ type id1TokenClaims struct {
 
 // signJWT issues RS256 JWT with standard claims plus id1_boot_id.
 // Claims: iss, sub, aud="curatorium-backend", iat, exp=iat+ttl, id1_boot_id, amr; header kid.
-// The id1_boot_id claim is non-standard and used by curatorium-backend's
+// The id1_boot_id claim is non-standard and used by curatorium-starlette's
 // Apollo token-exchange to detect pod restarts (see BootID doc comment).
 // amr records the mint-path provenance (see id1TokenClaims.AMR); callers must
 // pass it explicitly so a forgotten mint site fails to compile rather than

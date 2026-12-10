@@ -579,7 +579,7 @@ func TestGetOrCreateSigningKey_KVUnavailableUsesMemoryCache(t *testing.T) {
 		t.Error("expected same private key pointer from memory cache")
 	}
 
-	// JWKS must include the memory-cached key so the backend can validate JWTs.
+	// JWKS must include the memory-cached key so the starlette can validate JWTs.
 	jwksBytes, err := getJWKS(store)
 	if err != nil {
 		t.Fatalf("getJWKS failed: %v", err)
@@ -641,7 +641,7 @@ func TestSignJWT_OrcidUserHasOneHourTTL(t *testing.T) {
 
 // TestSignJWT_IncludesBootID verifies that every signed JWT carries a
 // non-empty id1_boot_id claim that is stable within one process lifetime.
-// The claim lets curatorium-backend detect id1 pod restarts (role re-sync
+// The claim lets curatorium-starlette detect id1 pod restarts (role re-sync
 // trigger in the Apollo user-provisioning bridge - see
 // apps/backend/containers/apollo/.../exchangeCuratoriumToken()).
 func TestSignJWT_IncludesBootID(t *testing.T) {
@@ -683,7 +683,7 @@ func TestSignJWT_IncludesBootID(t *testing.T) {
 }
 
 // TestSignJWT_StampsAMR verifies signJWT threads the amr (authentication method
-// reference) provenance claim into the issued token, so the backend can tell a
+// reference) provenance claim into the issued token, so the starlette can tell a
 // real ORCID login from a test/demo/sovereign token.
 func TestSignJWT_StampsAMR(t *testing.T) {
 	kv := setupTestKVStore(t)

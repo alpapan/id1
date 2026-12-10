@@ -1718,7 +1718,7 @@ func TestKVGetDelRejectDotDotSegments(t *testing.T) {
 }
 
 // TestOrcidCallback_StampsOrcidAMR verifies that a real ORCID login mints a token
-// carrying amr=["orcid"] - the provenance the backend requires to auto-provision a
+// carrying amr=["orcid"] - the provenance the starlette requires to auto-provision a
 // new user row. A wrong/empty amr here would silently lock every new user out of
 // provisioning, so this pins the value.
 func TestOrcidCallback_StampsOrcidAMR(t *testing.T) {

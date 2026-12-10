@@ -14,7 +14,7 @@ type InternalAccountPurgeRequest struct {
 
 // HandleInternalAccountPurge returns an HTTP handler for POST /internal/account/purge.
 //
-// The backend calls it while purging a removed researcher's account. It
+// The starlette calls it while purging a removed researcher's account. It
 // deletes the whole {id} directory - the account key {id}/pub/key, every
 // device key under {id}/pub/keys and the salt {id}/priv/salt - in one delete.
 //

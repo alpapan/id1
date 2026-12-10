@@ -512,8 +512,8 @@ func (h *OrcidHandler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Sign JWT with ORCID iD as subject. amr=["orcid"] marks a real, proven
-	// ORCID login - the only provenance the backend will auto-provision a new
-	// user row from (see curatorium-backend JIT-provisioning gate).
+	// ORCID login - the only provenance the starlette will auto-provision a new
+	// user row from (see curatorium-starlette JIT-provisioning gate).
 	jwtToken, err := signJWT(orcidID, []string{"orcid"}, privKey, keyID)
 	if err != nil {
 		// err comes from the RSA signing internals (key/algorithm state), never

@@ -131,7 +131,7 @@ var ncNow = time.Now
 const ncHTTPClientTimeout = 30 * time.Second
 
 // NcMintUserAgent is the User-Agent of an interactive mint: the app password
-// the backend holds for a user's own requests. Nextcloud names an app
+// the starlette holds for a user's own requests. Nextcloud names an app
 // password after the User-Agent of the request that created it, so this string
 // is what identifies a Curatorium-minted interactive app password in
 // `occ user:auth-tokens:list` output. Any consumer that selects tokens for
@@ -141,7 +141,7 @@ const NcMintUserAgent = "curatorium-auth/1"
 
 // NcDeviceMintUserAgentPrefix begins the User-Agent of an app password minted
 // for one desktop or mobile Nextcloud client that its owner approved. The rest
-// of the User-Agent is the device name the backend sends, which matches
+// of the User-Agent is the device name the starlette sends, which matches
 // ncDeviceNamePattern. Neither the idle sweep nor a key rotation selects a
 // token by this prefix: both select NcMintUserAgent only.
 const NcDeviceMintUserAgentPrefix = "curatorium-device/1 "
@@ -164,7 +164,7 @@ const NcDeviceMintUserAgentPrefix = "curatorium-device/1 "
 //
 // Edge case: if a slow existence read or token request exhausts the shared
 // budget, the handler answers 504, and the caller's provisioning path
-// (nextcloud_credentials.py in the backend) provisions only on 409, so a 504
+// (nextcloud_credentials.py in the starlette) provisions only on 409, so a 504
 // never itself triggers provisioning. This is accepted rather than sized
 // against len(keys) round trips because the rotation window, when Nextcloud is
 // also mid password-reset pass, is transient.
@@ -178,7 +178,7 @@ const NcProvisionTimeout = 25 * time.Second
 // NcBootstrapGroup is the Nextcloud group every account joins when id1 creates
 // it. The group must already exist: Nextcloud refuses a create that names a
 // missing group with OCS 104, and the Nextcloud start-up hook creates this
-// group on every boot. The backend holds the same string as
+// group on every boot. The starlette holds the same string as
 // PUBLIC_BOOTSTRAP_GROUP, and a guard test keeps the two equal.
 const NcBootstrapGroup = "all_users"
 
@@ -1153,7 +1153,7 @@ func (c *NextcloudClient) blockPassword(orcid string) {
 }
 
 // writeNcPasswordRejected answers 409 with the code that tells the caller the
-// account exists but refuses every derivation key. The backend provisions only
+// account exists but refuses every derivation key. The starlette provisions only
 // for nextcloud_credentials_rejected, so this code never creates an account.
 func writeNcPasswordRejected(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
@@ -1570,7 +1570,7 @@ func HandleNcProvision(nc *NextcloudClient, derivationKey []byte, internalSecret
 				// The caller hung up. There is no connection left to answer and
 				// nothing has gone wrong with Nextcloud, so say nothing rather
 				// than log a false outage. The eager background provisioning
-				// hook abandons requests routinely at backend shutdown.
+				// hook abandons requests routinely at starlette shutdown.
 				return
 			}
 			if errors.Is(err, ErrNextcloudRateLimited) {
