@@ -3,3 +3,4 @@
 .git
 .pixi
 pixi.lock
+.env.test
