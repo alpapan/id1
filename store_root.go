@@ -20,7 +20,7 @@ import (
 // dbpath is a package global, and the test suite reassigns it per test, so a
 // cached handle would keep resolving against a previous test's directory. The
 // cost of opening is one openat(2); a stale handle would be a correctness bug
-// that appears only under a directory change, which is the hardest kind to
+// that appears only under a directory change, which is the hardest sort to
 // find.
 //
 // The caller must Close the returned handle.

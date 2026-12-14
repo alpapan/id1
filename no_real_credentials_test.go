@@ -145,7 +145,7 @@ var credGuardNeverOpened = map[string]bool{
 
 // Language-agnostic on purpose. A guard scoped to the languages a repository
 // happens to contain today goes blind the moment a stray script of another
-// kind lands in it, and says nothing while it does.
+// type lands in it, and says nothing while it does.
 var credGuardSuffixes = map[string]bool{
 	".py":       true,
 	".ts":       true,
