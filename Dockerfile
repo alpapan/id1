@@ -7,7 +7,7 @@
 # base image at its resolved local registry mirror instead.
 ARG GOLANG_REGISTRY_HOST=docker.io
 ARG DISTROLESS_REGISTRY_HOST=gcr.io
-FROM ${GOLANG_REGISTRY_HOST}/golang:1.25 AS build
+FROM ${GOLANG_REGISTRY_HOST}/golang:1.25@sha256:54b6b88db6fe375c6676625d87d668273f85c6d09153635d0cbba89cba7a207a AS build
 
 # Go build tags. Empty by default so an unparameterised build (e.g. a bare
 # `docker build` outside skaffold, or annot8r_id1's separate build script)
@@ -23,17 +23,18 @@ ARG GO_TAGS=""
 WORKDIR /go/src/app
 COPY . .
 
-# Build the main binary from a separate module that references the local id1 library
-RUN mkdir -p /go/src/cmd
-COPY main.go_ /go/src/cmd/main.go
-RUN cd /go/src/cmd && \
-    go mod init id1-main && \
-    go mod edit -replace github.com/qodex/id1=/go/src/app && \
-    go get github.com/joho/godotenv@v1.5.1 && \
-    go mod tidy && \
-    CGO_ENABLED=0 go build -tags="${GO_TAGS}" -ldflags="-X main.version=$(date +%Y%m%d)" -o /go/bin/app
+# Build the main binary from the committed main module (main-module/go.mod and go.sum),
+# which replaces github.com/qodex/id1 with the library one directory up. -mod=readonly
+# refuses a go.sum that does not cover every module the build needs. The version string
+# is the tracked main-module/version file.
+RUN cp main.go_ main-module/main.go && \
+    cd main-module && \
+    CGO_ENABLED=0 go build -mod=readonly -tags="${GO_TAGS}" \
+        -ldflags="-X main.version=$(cat version)" -o /go/bin/app .
 
-FROM ${DISTROLESS_REGISTRY_HOST}/distroless/static-debian12:nonroot
+FROM ${DISTROLESS_REGISTRY_HOST}/distroless/static-debian12:nonroot@sha256:52dcfbabb7457ea47c82f6e13af8c8a4a1d9f7b0145142b3ecab20f2b888411d
+LABEL org.opencontainers.image.base.name="gcr.io/distroless/static-debian12:nonroot"
+LABEL org.opencontainers.image.base.digest="sha256:52dcfbabb7457ea47c82f6e13af8c8a4a1d9f7b0145142b3ecab20f2b888411d"
 
 COPY --from=build /go/bin/app /
 CMD ["/app"]

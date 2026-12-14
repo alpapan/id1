@@ -1,5 +1,9 @@
-# Local-only files kept out of the image and out of skaffold's checksum tag. `.git` is the
-# submodule's pointer file, which names this checkout's own git directory.
+# Paths kept out of the image. `k3s build` hands Docker a staged copy holding the files git
+# tracks here and the files the CLI generates. That copy holds `.env.test`, a tracked symbolic
+# link, and its entry below keeps the link out of the image. `.git` (the submodule's pointer
+# file), `.pixi` and `pixi.lock` are untracked: their entries matter to a build run on this
+# directory itself.
 .git
 .pixi
 pixi.lock
+.env.test

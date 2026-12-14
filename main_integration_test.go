@@ -4,7 +4,7 @@ package id1
 
 // Live end-to-end integration test for the id1 entrypoint. The standard `go test ./...`
 // CANNOT compile main.go_ (the `.go_` suffix hides it from the toolchain; the Dockerfile
-// copies it to cmd/main.go and builds a separate module), so unit tests never exercise
+// copies it into main-module/ and builds that committed module), so unit tests never exercise
 // main()'s config resolution or the TLS-mode branch. This test builds the real binary
 // exactly as the Dockerfile does, then runs it in BOTH mTLS modes on temp ports + temp
 // DBPATHs and asserts /pub/jwks.json serves an RSA key. It is the regression guard for
@@ -625,8 +625,9 @@ func TestID1ServesOnEveryAddressInBindAddr(t *testing.T) {
 	assertJWKSHasRSAKey(t, client, "http://127.0.0.2:"+port+"/pub/jwks.json")
 }
 
-// buildID1Binary compiles main.go_ into a runnable binary, mirroring apps/id1/Dockerfile:
-// a separate module that references the local id1 library via a replace directive.
+// buildID1Binary compiles main.go_ into a runnable binary from the committed
+// main-module/go.mod and go.sum, as apps/id1/Dockerfile does; the replace directive is
+// pointed at this checkout's library because the binary is built in a temporary directory.
 // goTags is passed to `go build -tags=...`; "" builds the production shape.
 func buildID1Binary(t *testing.T, goTags string) string {
 	t.Helper()
@@ -647,12 +648,18 @@ func buildID1Binary(t *testing.T, goTags string) string {
 		t.Fatalf("write main.go: %v", err)
 	}
 	binPath := filepath.Join(buildDir, "id1app")
+	for _, name := range []string{"go.mod", "go.sum"} {
+		committed, err := os.ReadFile(filepath.Join(idSrc, "main-module", name))
+		if err != nil {
+			t.Fatalf("read main-module/%s: %v", name, err)
+		}
+		if err := os.WriteFile(filepath.Join(buildDir, name), committed, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
 	steps := [][]string{
-		{"go", "mod", "init", "id1-main-itest"},
 		{"go", "mod", "edit", "-replace", "github.com/qodex/id1=" + idSrc},
-		{"go", "get", "github.com/joho/godotenv@v1.5.1"},
-		{"go", "mod", "tidy"},
-		{"go", "build", "-tags=" + goTags, "-o", binPath, "."},
+		{"go", "build", "-mod=readonly", "-tags=" + goTags, "-o", binPath, "."},
 	}
 	for _, args := range steps {
 		cmd := exec.Command(args[0], args[1:]...)
