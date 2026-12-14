@@ -86,6 +86,7 @@ id1's `/internal/nc-token` and `/internal/nc-provision` calls to Nextcloud use `
 ## Tests
 
 - Run the declared task: `ENV=test pixi run -m apps/id1/pixi.toml test`. It runs three builds (untagged, `curatoriumdemo`, `testmint,curatoriumdemo`) and fails if any fails, so it compiles both mint handlers (a bare `go test` compiles neither). `test-testmint`, `test-curatoriumdemo` and `test-integration` each run one shape alone; add `test-integration` where the change touches `main.go_`, the only run of its real binary. One test: `go test -run <name> -v` from `apps/id1`.
+- Every `go test` in `pixi.toml` runs through `scripts/shm_tmpdir_run.sh`, which sets `TMPDIR` to a per-run directory in `/dev/shm` (`CURATORIUM_SHM_ROOT` overrides the root) and removes it afterwards. Tests make scratch directories with `t.TempDir`, and on a network-mounted `TMPDIR` the cleanup of a directory holding a just-written file fails intermittently with `directory not empty`. A bare `go test` from a shell keeps the ambient `TMPDIR`; set `TMPDIR` to a local directory first. `TestEveryGoTestPixiTaskRunsUnderTheShmWrapper` fails for a `go test` task added without the wrapper.
 - mTLS-specific tests: `tls_config_test.go`, `mtls_connectivity_test.go`.
 - **`main.go_` is a Docker build template, not a Go artefact.**
   - The Dockerfile's build stage copies it in (`COPY main.go_ /go/src/cmd/main.go`) and compiles it as a separate `id1-main` module. It is never part of the on-disk `id1` package, so `go test ./...` never compiles it.

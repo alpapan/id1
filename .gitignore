@@ -6,6 +6,8 @@ id1db
 *.sh
 # The share script every task takes its processor count from - committed by design.
 !scripts/cpu_share.sh
+# The wrapper every go test task runs under, so t.TempDir stays off a network mount - committed by design.
+!scripts/shm_tmpdir_run.sh
 *.log
 
 # Audit trail written by bin/pre-commit-hook.sh - committed by design.
