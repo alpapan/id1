@@ -34,8 +34,7 @@ func authDotOp(id string, cmd Command) bool {
 		dotOpKey, err := KK(parentKey, fmt.Sprintf(".%s", cmd.Op))
 		if err == nil {
 			if data, err := CmdGet(dotOpKey).execUnauthorised(); err == nil {
-				lines := strings.Split(string(data), "\n")
-				if ContainsAny(lines, roles) {
+				if ContainsAny(roleLines(data), roles) {
 					return true
 				}
 			}
@@ -101,8 +100,7 @@ func getRoles(id string, key Id1Key) []string {
 		rolesKey, err := KK(parentKey, ".roles", id)
 		if err == nil {
 			if data, err := CmdGet(rolesKey).execUnauthorised(); err == nil {
-				lines := strings.Split(string(data), "\n")
-				result = append(result, lines...)
+				result = append(result, roleLines(data)...)
 			}
 		}
 		nextParentKey, err := K(parentKey.Parent)
@@ -112,6 +110,21 @@ func getRoles(id string, key Id1Key) []string {
 		parentKey = nextParentKey
 	}
 	return result
+}
+
+// roleLines splits a role or permission file into its lines and drops every
+// blank line (empty or whitespace only). A trailing newline would otherwise
+// leave an empty line in both a person's role file and a permission file, and
+// two people with no role in common would share the empty role.
+func roleLines(data []byte) []string {
+	var lines []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 func ContainsAny(slice1, slice2 []string) bool {

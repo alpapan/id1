@@ -89,3 +89,34 @@ func TestGetRolesReturnsAllApplicableRoles(t *testing.T) {
 	require.True(t, slices.Contains(roles, "*"),
 		"roles should include wildcard '*' for all-users")
 }
+
+func TestAuthDotOpBlankLinesNeverMatch(t *testing.T) {
+	cases := []struct {
+		name      string
+		roleFile  string
+		opFile    string
+		wantGrant bool
+	}{
+		{"both end with newline, no shared role", "Admin\n", "Reader\n", false},
+		{"blank line inside both, no shared role", "Admin\n\nStaff", "Reader\n\nGuest", false},
+		{"whitespace-only lines in both, no shared role", "Admin\n  \n", "Reader\n \t\n", false},
+		{"both end with CRLF, no shared role", "Admin\r\n", "Reader\r\n", false},
+		{"shared role with trailing newlines still grants", "Admin\nReader\n", "Reader\n", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			originalDbpath := dbpath
+			dbpath = dir
+			t.Cleanup(func() { dbpath = originalDbpath })
+
+			_, err := CmdSet(mustK(t, "owner/.roles/max"), map[string]string{}, []byte(tc.roleFile)).execUnauthorised()
+			require.NoError(t, err)
+			_, err = CmdSet(mustK(t, "owner/.get"), map[string]string{}, []byte(tc.opFile)).execUnauthorised()
+			require.NoError(t, err)
+
+			got := authDotOp("max", CmdGet(mustK(t, "owner/doc")))
+			require.Equal(t, tc.wantGrant, got)
+		})
+	}
+}
