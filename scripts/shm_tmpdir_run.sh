@@ -47,6 +47,7 @@ trustworthy() {
 }
 
 # A test can leave a directory without write or search permission, which stops rm -rf.
+# shellcheck disable=SC2329 # invoked by the EXIT trap below, which shellcheck does not follow
 remove_tree() {
     chmod -R u+rwX "$1" 2>/dev/null
     rm -rf "$1"
@@ -65,7 +66,9 @@ trustworthy "$claude_root" || halt "$claude_root is not a real directory owned b
 chmod 700 "$claude_root" 2>/dev/null
 
 run_dir="$claude_root/$$"
-mkdir "$run_dir" 2>/dev/null && trustworthy "$run_dir" || halt "cannot make the run directory $run_dir"
+if ! { mkdir "$run_dir" 2>/dev/null && trustworthy "$run_dir"; }; then
+    halt "cannot make the run directory $run_dir"
+fi
 
 trap 'remove_tree "$run_dir"' EXIT
 trap 'exit 130' INT
