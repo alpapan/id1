@@ -112,13 +112,16 @@ func getRoles(id string, key Id1Key) []string {
 	return result
 }
 
-// roleLines splits a role or permission file into its lines and drops every
-// blank line (empty or whitespace only). A trailing newline would otherwise
-// leave an empty line in both a person's role file and a permission file, and
-// two people with no role in common would share the empty role.
+// roleLines splits a role or permission file into its lines. A line ending in
+// a carriage return (CRLF file) loses it, so a role matches whichever line
+// ending its file uses, and every blank line (empty or whitespace only) is
+// dropped. A trailing newline would otherwise leave an empty line in both a
+// person's role file and a permission file, and two people with no role in
+// common would share the empty role.
 func roleLines(data []byte) []string {
 	var lines []string
 	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
 		}

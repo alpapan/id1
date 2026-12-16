@@ -102,6 +102,10 @@ func TestAuthDotOpBlankLinesNeverMatch(t *testing.T) {
 		{"whitespace-only lines in both, no shared role", "Admin\n  \n", "Reader\n \t\n", false},
 		{"both end with CRLF, no shared role", "Admin\r\n", "Reader\r\n", false},
 		{"shared role with trailing newlines still grants", "Admin\nReader\n", "Reader\n", true},
+		{"CRLF role file matches LF permission file", "Admin\r\nReader\r\n", "Reader\n", true},
+		{"LF role file matches CRLF permission file", "Admin\nReader\n", "Reader\r\n", true},
+		{"CRLF in both files with a shared role", "Admin\r\nReader\r\n", "Staff\r\nReader\r\n", true},
+		{"lone carriage return lines never match", "Admin\r\n\r\n", "Reader\r\n\r\n", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
